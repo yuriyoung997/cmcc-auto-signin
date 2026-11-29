@@ -37,8 +37,8 @@ import sys
 import time
 from datetime import datetime
 
-from common import (api_post, app_base, atomic_write_json, file_lock, load_json,
-                    make_session, mask_phone, record_award, setup_utf8, update_json)
+from common import (api_get, api_post, app_base, atomic_write_json, file_lock, known_dead,
+                    load_json, make_session, mask_phone, record_award, setup_utf8, update_json)
 
 setup_utf8()
 
@@ -57,9 +57,10 @@ UA_APP = ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/60
 
 # 好友助力靠真人点链接（服务端 assist/detail 要给助力码），程序替不了，
 # 但脚本会用 mutual_assist() 多号真实互点换骰子。
-# 「打开消息提醒」（TASK_1502）经 2026-11-29 抓包证实：点一下直接
-#   POST task/report {"taskCode":"TASK_1502"} 就 +5 骰子，没有前置通知接口，
-#   重复上报服务端也返回成功（periodKey=ACTIVITY，一次性）。所以解除跳过。
+# 「打开消息提醒」（TASK_1502）经 2026-11-29 两次抓包证实：真实流程是
+#   GET sign/openNotice（真开通知）→ POST task/report {"taskCode":"TASK_1502"}
+#   领 +5 骰子，periodKey=ACTIVITY 一次性。脚本先调 openNotice 再上报，
+#   做到「真做过才报」，不白拿。
 ASSIST_TASK = "TASK_1501"
 SKIP_TASKS = {ASSIST_TASK}
 
@@ -101,6 +102,9 @@ def collect_targets(key=None):
         return out
     for f in sorted(CFG_DIR.glob("*.json")):
         if key and f.stem != key:
+            continue
+        if known_dead(f):
+            print(f"  {f.stem}：凭证今天已过期，跳过（导入新 HAR 后自动恢复）")
             continue
         try:
             cfg = json.loads(f.read_text(encoding="utf-8"))
@@ -344,8 +348,25 @@ def _run_activity(api, tag, phone_hint, args):
         if todo:
             print("  [上报任务]")
         for t in todo:
-            # task/report 只递 taskCode，服务端按 activity 配置发骰子；
-            # 「好友助力」「打开消息提醒」不在 SKIP_TASKS 之外的名单里，不报。
+            # TASK_1502「打开消息提醒」要先真开通知（2026-11-29 抓包证实）：
+            #   GET /bass-cultivateGameServer/sign/openNotice  → getSignInfo 里
+            #   openNotice 从 null 变 true，之后 task/report 才能领 +5 骰子。
+            # 不调这个前置接口就白报，和「真做过才报」的自律原则冲突。
+            if str(t.get("taskCode")) == "TASK_1502":
+                try:
+                    notice = api_get(api.s,
+                        "https://wap.fj.10086.cn/bass-cultivateGameServer/sign/openNotice",
+                        params={"appId": 0, "timestamp": int(time.time() * 1000)},
+                        retries=1)
+                    print(f"    打开消息提醒前置：code={notice.get('code')} "
+                          f"{'' if notice.get('ok') else (notice.get('msg') or '')}")
+                    if not notice.get("ok"):
+                        print("    openNotice 失败，跳过该任务上报")
+                        continue
+                except Exception as e:
+                    print(f"    openNotice 异常：{e}，跳过该任务上报")
+                    continue
+            # task/report 只递 taskCode，服务端按 activity 配置发骰子
             r = call("task/report", {"taskCode": t.get("taskCode")})
             ok = r.get("ok")
             print(f"    {'OK ' if ok else '!! '} {t.get('taskName')}  "
