@@ -1322,6 +1322,50 @@ def do_action(body: dict):
         atomic_write_json(f, cfg, indent=2)
         return {"ok": True, "msg": f"已保存 {f.name}"}
 
+    if act == "account_delete":
+        # 删账号：配置文件 + 死号标记 + 该号 stats + 秒杀会话。
+        # 历史台账（awards/luck/xunbao/xxl 等）保留——那是到账记录，
+        # 删了会丢账；而且它们不参与账号列表，留着不影响界面。
+        f = safe_conf_path(body.get("file"))
+        if f is None or not f.is_file():
+            return {"ok": False, "err": "配置文件不存在"}
+        key = f.stem
+        plat = "BASS" if f.parent.name == "configs_fj" else "qwhdhub"
+
+        # 1) 配置文件
+        try:
+            f.unlink()
+        except OSError as e:
+            return {"ok": False, "err": f"删除配置文件失败：{e}"}
+
+        # 2) 死号标记（key 口径与 run_all._dead_key 一致）
+        try:
+            def _drop_dead(d):
+                d.pop(f"{f.parent.name}/{f.name}", None)
+            update_json(_data_dir() / "dead_tokens.json", _drop_dead, default={})
+        except Exception:
+            pass
+
+        # 3) stats：平台前缀 + 无前缀两种都清
+        try:
+            def _drop_stats(d):
+                for k in (stats_key(plat, key), stats_key("qwhdhub", key),
+                          stats_key("BASS", key), key):
+                    d.pop(k, None)
+            update_json(_data_dir() / "stats.json", _drop_stats, default={})
+        except Exception:
+            pass
+
+        # 4) 秒杀会话（按尾号命名）
+        try:
+            sess = _data_dir() / f"seckill_session_{key}.json"
+            if sess.is_file():
+                sess.unlink()
+        except Exception:
+            pass
+
+        return {"ok": True, "msg": f"已删除账号 {f.name}（历史到账台账保留）"}
+
     if act == "settings_save":
         # 「设置一次、长期生效」：推送方式等全局项，存到 gui_data/settings.json
         b = body.get("push") or {}

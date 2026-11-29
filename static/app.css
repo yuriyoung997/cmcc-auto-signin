@@ -248,6 +248,7 @@ details.guide ol,details.guide ul{margin:var(--sp-2) 0 2px 1.25rem}
 .btn.pri:active{background:var(--pri-bg-active);border-color:var(--pri-bg-active);box-shadow:none}
 .btn.pri[disabled]:hover{color:var(--pri-txt);background:var(--pri-bg);border-color:var(--pri-bd)}
 .btn.sm{padding:var(--sp-1) var(--sp-3);font-size:var(--fs-13);border-radius:.375rem}
+.btn.danger{color:var(--bad)}
 .btn.danger:hover{border-color:var(--bad);color:var(--bad)}
 .btn.danger-pri{background:var(--danger-bg);border:1px solid var(--danger-bg);color:#fff;font-weight:var(--fw-medium)}
 .btn.danger-pri:hover{color:#fff;background:var(--danger-bg-hover);border-color:var(--danger-bg-hover)}

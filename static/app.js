@@ -9,7 +9,7 @@ import {
 } from './js/dash.js';
 import {
   renderSelects, updateBassFodder, renderAccounts, openNewAccount, saveNewAccount,
-  editAccount, saveAccount, clearNotify, setBassTab, initBassTab,
+  editAccount, saveAccount, deleteAccount, clearNotify, setBassTab, initBassTab,
   renderLuck, renderXunbao, renderDaily, renderFlowbank, renderSkWindow, renderSeckillInfo, renderXxl,
 } from './js/activities.js';
 import {
@@ -234,6 +234,7 @@ const CLICK_ACTIONS={
   'save-new-account':()=>saveNewAccount(),
   'edit-account':(el)=>editAccount(el.dataset.file),
   'save-account':(el)=>saveAccount(el.dataset.file),
+  'delete-account':(el)=>deleteAccount(el.dataset.file),
   'clear-notify':(el)=>cf('清除该账号的推送配置？',()=>clearNotify(el.dataset.file)),
   'import-har':()=>importHar(),
   'har-scan':(el)=>act({action:'har_import',...(el.dataset.latest?{latest:1}:{})},afterHar),

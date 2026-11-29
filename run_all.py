@@ -111,8 +111,8 @@ def _set_dead(conf: Path, mtime, dead: bool):
             d.pop(key, None)
     try:
         update_json(_dead_path(), upd, {})
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"[死号标记] 写入失败（不影响本轮）：{type(e).__name__}: {e}")
 
 
 def token_dead_notice(accounts) -> tuple:
@@ -333,7 +333,8 @@ def label_of(path: Path, field: str) -> str:
         if len(v) >= 4:
             return f"...{v[-4:]}"
     except Exception:
-        pass
+        # 读配置失败是预期降级：直接用文件名当显示名，不吞掉后续逻辑
+        return path.stem
     return path.stem
 
 

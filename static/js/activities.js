@@ -1,7 +1,7 @@
 import {
-  $, V, store, PLAT_CN, html, setHtml, setHidden,
+  $, V, store, hooks, PLAT_CN, html, setHtml, setHidden,
   mask, ymd, todayLocal, tokenAge, sessLeftMin, tokState, tokenBadge,
-  fillSelKV, openModal, closeModal, act,
+  fillSelKV, openModal, closeModal, act, cf, toast,
 } from './core.js';
 
 // ---------------- 下拉框 & 饲料实时提示 ----------------
@@ -52,8 +52,21 @@ export function renderAccounts(){
       return html`<tr><td>${a.phone?mask(a.phone):'（未填手机号）'}</td>
         <td>${PLAT_CN[a.plat]||a.plat}</td>
         <td><code>${a.file}</code></td><td>${tok}</td><td>${notify}</td>
-        <td class="col-act"><button type="button" class="btn sm" data-nobusy data-act="edit-account" data-file="${a.file}">编辑</button></td></tr>`;
+        <td class="col-act"><button type="button" class="btn sm" data-nobusy data-act="edit-account" data-file="${a.file}">编辑</button>
+          <button type="button" class="btn sm danger" data-nobusy data-act="delete-account" data-file="${a.file}">删除</button></td></tr>`;
     })}</tbody></table></div>`);
+}
+
+// 删除账号：二次确认，删完刷新状态（历史到账台账保留，见后端 account_delete）
+export function deleteAccount(file){
+  const a=(store.state?.raw_accounts||[]).find(x=>x.file===file);
+  const who=a&&a.phone?mask(a.phone):file;
+  cf(`确定删除账号 ${who}（${file}）吗？\n\n将删除配置文件、凭证状态与死号标记；历史到账台账保留。此操作不可撤销。`,
+     ()=>{
+       act({action:'account_delete',file:file}).then(r=>{
+         if(r&&r.ok){toast('已删除 '+file);hooks.pullState(true);}
+       });
+     },{okText:'确认删除',danger:true});
 }
 
 export function openNewAccount(){
