@@ -48,7 +48,8 @@ except ImportError:
     print("缺少 pycryptodome，请先运行：python -m pip install pycryptodome", file=sys.stderr)
     sys.exit(1)
 
-from common import app_base, atomic_write_json, file_lock, load_json, record_award, setup_utf8
+from common import (app_base, atomic_write_json, file_lock, known_dead, load_json,
+                    record_award, setup_utf8)
 
 setup_utf8()
 
@@ -174,6 +175,9 @@ def mutual_assist() -> None:
         return
     sessions = []
     for f in confs:
+        if known_dead(f):
+            print(f"  {f.stem}：凭证今天已过期，不参与互助力")
+            continue
         try:
             cfg = json.loads(f.read_text(encoding="utf-8"))
             token = cfg.get("bearer_token") or ""

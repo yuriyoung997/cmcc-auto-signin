@@ -68,7 +68,7 @@ export function renderTodo(){
   const tl=STATE.token_life||[];
   const exp=tl.filter(x=>x.state==='expired');
   const alive=tl.filter(x=>x.state==='alive');
-  if(exp.length)items.push(['bad',html`<b>${exp.length} 个号的票据已失效</b>（${joinHtml(exp.map(nm),'、')}）→ 去「凭证与账号」导入刚抓的文件。导入后 11:54 的会话刷新会自动接上，不用重启任务`,
+  if(exp.length)items.push(['bad',html`<b>${exp.length} 个号的票据已失效</b>（${joinHtml(exp.map(nm),'、')}）→ 去「凭证与账号」导入刚抓的文件。导入后下次晨间一站式任务（11:40）会自动接上，不用重启任务`,
     html`<button type="button" class="btn sm pri todo-act" data-nobusy data-act="nav-to" data-p="token">去导入 HAR</button>`]);
   if(alive.length){
     items.push(['ok',html`${alive.length} 个号票据有效（${joinHtml(alive.map(nm),'、')}），暂时不用抓包`,'']);
@@ -80,7 +80,7 @@ export function renderTodo(){
     html`<button type="button" class="btn sm todo-act" data-nobusy data-act="nav-to" data-p="token">去导入 HAR</button>`]);
   const ss=STATE.seckill_sessions||[];
   const dead=ss.filter(x=>{const l=sessLeftMin(x);return l!=null&&l<=0;});
-  if(dead.length)items.push(['warn',html`秒杀会话已过期（${joinHtml(dead.map(x=>mask(x.phone||'')||x.file),'、')}）—— 11:54 的刷新任务会重建，前提是那一刻票据还活着`,
+  if(dead.length)items.push(['warn',html`秒杀会话已过期（${joinHtml(dead.map(x=>mask(x.phone||'')||x.file),'、')}）—— 晨间一站式任务（11:40）会重建，前提是那一刻票据还活着`,
     html`<button type="button" class="btn sm todo-act" data-nobusy data-act="nav-to" data-p="seckill">查看秒杀页</button>`]);
   const frs=Object.entries(STATE.daily||{}).filter(([,v])=>v&&v.feed_reward);
   if(frs.length){
@@ -95,7 +95,7 @@ export function renderTodo(){
     const signed=plat==='qwhdhub'?st.today_signed_qwhd:st.today_signed_bass;
     if(signed!==todayLocal())noSign.push(`${mask(g.phone)}（${PLAT_CN[plat]||plat}）`);
   }));
-  if(noSign.length)items.push(['sub',html`今日还没签到：${joinHtml(noSign,'、')} —— 11:45 的任务会自动补，也可在下方卡片手动点`,
+  if(noSign.length)items.push(['sub',html`今日还没签到：${joinHtml(noSign,'、')} —— 晨间一站式任务（11:40）会自动补，也可在下方卡片手动点`,
     html`<button type="button" class="btn sm pri todo-act" data-act="run-all" data-platform="all">立即签到领福利</button>`]);
   const nx=(STATE.sched||[]).filter(x=>x.next&&x.name!=='MobileTokenLifeProbe'&&x.name!=='MobileMailWatch')
     .sort((a,b)=>(a.next<b.next?-1:1))[0];

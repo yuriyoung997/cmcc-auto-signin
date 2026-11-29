@@ -28,7 +28,7 @@ import requests
 
 from cmcc_extra import ActConfig, api_call
 from cmcc_sign import Config, exchange_session, notify
-from common import record_award
+from common import app_base, record_award
 
 log = logging.getLogger("cmcc_flipcard")
 
@@ -99,17 +99,20 @@ def main() -> int:
                         format="%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
 
     go = args.go and not args.dry_run
-    paths = (sorted((Path("configs").glob("*.json"))) if args.all
+    paths = (sorted((app_base() / "configs").glob("*.json")) if args.all
              else [Path(args.config)] if args.config else [])
     if not paths:
         parser.error("请指定 --config 或 --all")
+    failed = 0
     for path in paths:
         if not path.is_file():
             print(f"配置不存在：{path}")
+            failed += 1
             continue
         cfg = Config(str(path))
         if err := cfg.validate():
             print(f"{path.stem}: {err}")
+            failed += 1
             continue
         try:
             for line in run(cfg, go, args.max_draws):
@@ -117,9 +120,10 @@ def main() -> int:
         except Exception as exc:
             msg = str(exc)
             log.error("%s 抽奖失败: %s", path.stem, msg)
+            failed += 1
             if not args.no_notify:
                 notify(cfg, "翻牌抽奖失败", f"{msg}\n手机尾号 {cfg.phone[-4:] if cfg.phone else '????'}")
-    return 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

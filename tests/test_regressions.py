@@ -2502,6 +2502,38 @@ class TestUsabilityFixes(unittest.TestCase):
         self.assertFalse(r["ok"])
         self.assertIn("新建账号", r["err"])
 
+    def test_refresh_status_skips_expired_accounts(self):
+        accts = [
+            {"key": "dead1", "plat": "qwhdhub", "file": "configs/dead1.json", "token_state": "filled"},
+            {"key": "dead2", "plat": "BASS", "file": "configs_fj/dead2.json", "token_state": "filled"},
+            {"key": "live", "plat": "qwhdhub", "file": "configs/live.json", "token_state": "filled"},
+        ]
+        stats = {dashboard.stats_key("BASS", "dead2"): {"token_bass": "expired"}}
+        runner = mock.Mock(running=False)
+        runner.start_sequence.return_value = True
+        with mock.patch.object(dashboard, "scan_accounts", lambda: accts), \
+                mock.patch.object(dashboard, "preflight", lambda: (True, "")), \
+                mock.patch.object(dashboard, "load_stats", lambda: stats), \
+                mock.patch.object(dashboard, "known_dead",
+                                  lambda p: Path(p).name == "dead1.json"), \
+                mock.patch.object(dashboard, "RUNNER", runner):
+            r = dashboard.act_refresh_status()
+        self.assertTrue(r["ok"])
+        steps = runner.start_sequence.call_args[0][1]
+        self.assertEqual(len(steps), 1)
+        self.assertIn("configs/live.json", " ".join(steps[0][0]).replace("\\", "/"))
+
+    def test_sched_cn_covers_all_sched_defs(self):
+        for kind in dashboard.SCHED_DEF:
+            self.assertIn(kind, dashboard.SCHED_CN)
+        self.assertEqual(dashboard.SCHED_CN["morning"], "晨间一站式")
+
+    def test_frontend_has_no_stale_1145_1154_hints(self):
+        for rel in ("static/js/dash.js", "static/index.html"):
+            txt = (dashboard.BASE / rel).read_text(encoding="utf-8")
+            self.assertNotIn("11:45", txt, rel)
+            self.assertNotIn("11:54", txt, rel)
+
     # ---- 首屏不被 PowerShell 卡住 ----
 
     def test_cold_sched_read_does_not_block_first_paint(self):
@@ -3434,6 +3466,27 @@ class TestAuditFixes11To16(unittest.TestCase):
             self.assertTrue(assist.is_file())
             st = json.loads(assist.read_text(encoding="utf-8"))
             self.assertIn("fj1|fj2", st)
+
+    @unittest.skipUnless(HAS_CRYPTO, "需要 pycryptodome")
+    def test_mutual_assist_skips_known_dead(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            (base / "configs_fj").mkdir()
+            for n in ("fj1", "fj2", "fj3"):
+                (base / "configs_fj" / f"{n}.json").write_text(
+                    json.dumps({"bearer_token": "t" + n}), encoding="utf-8")
+            assist = base / "gui_data" / "xxl_assist_state.json"
+            calls = []
+
+            def fake_get(s, path, params=None):
+                calls.append((s, path))
+                return {"code": "0000", "data": "INVITE", "msg": "ok"}
+
+            with mock.patch.object(XXL, "BASE", base),                  mock.patch.object(XXL, "ASSIST_STATE", assist),                  mock.patch.object(XXL, "known_dead", lambda f: Path(f).stem == "fj2"),                  mock.patch.object(XXL, "make_session", lambda tok: tok),                  mock.patch.object(XXL, "get_json", side_effect=fake_get),                  redirect_stdout(io.StringIO()):
+                XXL.mutual_assist()
+            self.assertNotIn("tfj2", [s for s, _ in calls])
+            st = json.loads(assist.read_text(encoding="utf-8"))
+            self.assertEqual(list(st), ["fj1|fj3"])
 
     def test_awards_view_dup_consistency_and_load_awards_kind(self):
         now_s = datetime.now().strftime("%Y-%m-%d %H:%M:%S")

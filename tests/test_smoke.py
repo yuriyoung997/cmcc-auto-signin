@@ -514,6 +514,17 @@ class TestMailWatch(unittest.TestCase):
         self.assertIn("未补跑", mw.catchup_after_import({}, ["BASS 无可用 token"]))
         self.assertIn("未补跑", mw.catchup_after_import({}, []))
 
+    def test_catchup_subprocess_forces_utf8(self):
+        import mail_watch as mw
+        res = mock.Mock(returncode=0, stdout="ok", stderr="")
+        with mock.patch.object(mw.subprocess, "run", return_value=res) as run:
+            out = mw.catchup_after_import({}, ["✓ 实测登录成功"])
+        self.assertIn("成功", out)
+        kw = run.call_args.kwargs
+        self.assertEqual(kw["encoding"], "utf-8")
+        self.assertEqual(kw["errors"], "replace")
+        self.assertEqual(kw["env"]["PYTHONIOENCODING"], "utf-8")
+
 
 if __name__ == "__main__":
     # 入口必须在文件末尾：放在中间会让后面的测试类在直接运行时根本不执行

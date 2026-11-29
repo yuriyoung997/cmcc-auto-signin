@@ -64,7 +64,14 @@ T_SHARE = {2}          # 分享类
 SKIP_NOTE = {3: "订购/办理", 4: "领福袋/福利社", 5: "关注公众号/微博",
              6: "好友助力", 15: "AI豆订购", 16: "消费满额"}
 
-STATE_FILE = BASE / "gui_data" / "doumi_state.json"
+DEFAULT_TASK_LIST_ID = 55
+
+
+class CredentialExpired(RuntimeError):
+    """登录换票失败（app_token 过期/无效）。"""
+
+
+STATE_FILE =BASE / "gui_data" / "doumi_state.json"
 
 
 # ---------------------------------------------------------------- 会话与调用
@@ -92,7 +99,8 @@ def login(app_token: str) -> tuple:
     d = j.get("data") or {}
     token = d.get("token") or ""
     if j.get("code") not in (0, "0") or not token:
-        raise RuntimeError(f"登录失败：{j.get('message') or j.get('msg') or j}")
+        raise CredentialExpired(f"登录失败：{j.get('message') or j.get('msg') or j}"
+                                "（app_token 失效，请重新抓包更新凭证）")
     s.headers["phone"] = token
     return s, token, d.get("mobileMask", "")
 
@@ -153,9 +161,12 @@ def slug_of(url: str) -> str:
     return m.group(1) if m else ""
 
 
-def do_tasks(s, todo_only: bool = True) -> tuple:
-    """上报浏览/分享任务。返回 (完成数, 跳过数, 明细行)。"""
-    r = api(s, P_TASK_LIST, {"taskListId": 55})
+def do_tasks(s, task_list_id=None) -> tuple:
+    """上报浏览/分享任务。返回 (完成数, 跳过数, 明细行)。
+
+    task_list_id 取自 getSlgCreditsHomePage 的 slgTaskListId，缺失回退 55。
+    """
+    r = api(s, P_TASK_LIST, {"taskListId": task_list_id or DEFAULT_TASK_LIST_ID})
     tasks = data_of(r)
     if not isinstance(tasks, list):
         return 0, 0, [f"任务列表读取失败：{r.get('msg') or r.get('resultCode')}"]
@@ -237,7 +248,7 @@ def run(cfg: dict, *, dry_run: bool = False, do_task: bool = True) -> dict:
     lines = [f"手机 {mask or mask_phone(cfg.get('phone'))}  当前阳光值 {before}，待领 {len(unreceived)} 条"]
 
     if dry_run:
-        r = api(s, P_TASK_LIST, {"taskListId": h.get("slgTaskListId") or 55})
+        r = api(s, P_TASK_LIST, {"taskListId": h.get("slgTaskListId") or DEFAULT_TASK_LIST_ID})
         tasks = data_of(r) or []
         todo = [t for t in tasks if isinstance(t, dict) and t.get("isFinish") != 1
                 and int(t.get("taskType") or 0) not in SKIP_NOTE]
@@ -249,11 +260,13 @@ def run(cfg: dict, *, dry_run: bool = False, do_task: bool = True) -> dict:
 
     lines.append(do_sign(s, wt_ac_id))
 
+    done = 0
     if do_task:
-        done, skipped, task_lines = do_tasks(s)
+        done, skipped, task_lines = do_tasks(s, h.get("slgTaskListId"))
         lines.append(f"任务：完成 {done}，跳过 {skipped}（付费/真实操作类）")
         lines.extend(task_lines)
-        unreceived = home().get("unreceivedCreditsVOList") or []
+    # 签到本身也会产生阳光值气泡，无论是否做任务都要重新拉取再领
+    unreceived = home().get("unreceivedCreditsVOList") or []
 
     got, claim_lines = claim_credits(s, unreceived)
     lines.append(f"领取阳光值：{got} 条")
@@ -271,7 +284,7 @@ def run(cfg: dict, *, dry_run: bool = False, do_task: bool = True) -> dict:
                        bark_url=str(cfg.get("bark_url") or ""),
                        serverchan_sendkey=str(cfg.get("serverchan_sendkey") or ""))
     return {"plat": "doumi", "token": "ok", "growth": after,
-            "growth_before": before, "signed": True, "tasks_done": done if do_task else 0,
+            "growth_before": before, "signed": True, "tasks_done": done,
             "credits_claimed": got}
 
 
@@ -298,7 +311,10 @@ def main() -> int:
             log.exception("执行失败")
         else:
             log.error("执行失败：%s", e)
-        emit_result({"plat": "doumi", "token": "error", "error": str(e)[:200]})
+        # run_all._CREDENTIAL_DEAD 认 "token": "expired"
+        emit_result({"plat": "doumi",
+                     "token": "expired" if isinstance(e, CredentialExpired) else "error",
+                     "error": str(e)[:200]})
         return 1
 
 

@@ -28,6 +28,7 @@ import argparse
 import datetime
 import email
 import imaplib
+import os
 import re
 import ssl
 import subprocess
@@ -186,7 +187,11 @@ def catchup_after_import(cfg, lines) -> str:
     try:
         from common import child_cmd
         cmd = child_cmd("run_all.py", "--no-notify")
+        # 子进程强制 UTF-8 输出，与 run_all.py 口径一致，避免 GBK 乱码
+        env = dict(os.environ)
+        env["PYTHONIOENCODING"] = "utf-8"
         r = subprocess.run(cmd, cwd=str(BASE), capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", env=env,
                            timeout=1500, creationflags=NO_WINDOW)
         out = (r.stdout or "") + (r.stderr or "")
         last = [ln for ln in out.strip().splitlines() if ln.strip()][-1:] or [""]

@@ -36,7 +36,7 @@ import urllib.request
 from urllib.parse import urlparse, parse_qs
 
 from common import (PLAT_STATS_FIELDS, VERSION, assert_safe_url, atomic_write_json,
-                    child_cmd, load_global_settings, load_policy, parse_result,
+                    child_cmd, known_dead, load_global_settings, load_policy, parse_result,
                     pushplus_token_ok, save_global_settings, save_policy,
                     seed_platform_stats, stats_key, update_json)
 
@@ -764,7 +764,9 @@ def act_refresh_status() -> dict:
             RUNNER.push(f"⚠ {a['key']}（{a['plat']}）token 未配置，跳过")
             update_stats(skey, **{field: "empty"})
             continue
-        if a["token_state"] == "expired":
+        # scan_accounts 的 token_state 只有 empty/filled，过期要看 known_dead
+        # （今日死号记录）或 stats 里的 token_qwhd/token_bass。
+        if known_dead(BASE / a["file"]) or (load_stats().get(skey) or {}).get(field) == "expired":
             # 已过期的号不跑只读检查：必然失败，还会把整批任务标红。
             # 导入新 HAR 后 har_import._mark_verified 会立刻把状态改回 ok，
             # 下次刷新自然就会带上它，不会漏掉恢复的号。
@@ -818,6 +820,7 @@ _NO_PYW_ERR = ("找不到系统 Python（pythonw.exe），无法注册计划任�
 
 # 计划任务的中文名，提示语里用它而不是 MobileXxx 这种内部代号
 SCHED_CN = {
+    "morning": "晨间一站式",
     "sign": "每天签到", "daily": "每日奖励", "keepalive": "会话保活",
     "sess": "会话刷新", "seckill": "秒杀抢券", "games": "拓展活动",
     "voucher": "领券中心", "probe": "票据寿命探测", "mail": "邮箱收 HAR",

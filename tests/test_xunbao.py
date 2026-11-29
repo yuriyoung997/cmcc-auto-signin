@@ -170,6 +170,39 @@ class TestEndOfMapResets(unittest.TestCase):
         self.assertIn("✗ fj1", out.getvalue())
 
 
+class TestTaskStateRefreshedAfterReport(unittest.TestCase):
+    def run_with(self, script):
+        args = types.SimpleNamespace(dry_run=False, tasks=True, invite=False,
+                                     did_xxl=True, did_luck=True, max=20)
+        fake = FakeApi(script)
+        saved = []
+        with mock.patch.object(X, "Xunbao", lambda tok: fake),                 mock.patch.object(X, "save_state", lambda phone, info, **k: saved.append(info)),                 mock.patch.object(X, "record_award", lambda *a, **k: None),                 mock.patch.object(X.time, "sleep", lambda *_: None),                 redirect_stdout(io.StringIO()):
+            X.run_one("fj1", "13800001234", "tok", args)
+        return fake, saved[-1]
+
+    def script(self, second_list):
+        t_old = {"taskCode": "TASK_1503", "taskName": "参与天天大转盘", "status": 0, "rewardDice": 5}
+        return {
+            "activity/status": [{"ok": True, "code": "0000", "data": {}}],
+            "activity/init": [_init(1, 0, False)],
+            "task/list": [{"ok": True, "code": "0000", "data": {"tasks": [t_old]}}, second_list],
+            "task/report": [{"ok": True, "code": "0000"}],
+            "prize/list": [{"ok": True, "code": "0000", "data": {"records": [], "total": 0}}],
+        }
+
+    def test_saved_tasks_reflect_post_report_status(self):
+        t_new = {"taskCode": "TASK_1503", "taskName": "参与天天大转盘", "status": 1, "rewardDice": 5}
+        fake, info = self.run_with(self.script(
+            {"ok": True, "code": "0000", "data": {"tasks": [t_new]}}))
+        self.assertEqual(fake.count("task/list"), 2)
+        self.assertTrue(info["tasks"][0]["done"])
+
+    def test_refetch_failure_keeps_old_state(self):
+        fake, info = self.run_with(self.script({"ok": False, "code": "500", "msg": "x"}))
+        self.assertEqual(fake.count("task/report"), 1)
+        self.assertFalse(info["tasks"][0]["done"])
+
+
 class TestMutualAssist(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
