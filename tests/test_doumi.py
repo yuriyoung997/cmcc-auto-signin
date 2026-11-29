@@ -10,7 +10,6 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _guard  # noqa: F401,E402
-import common  # noqa: E402
 import cmcc_doumi as D  # noqa: E402
 import run_all  # noqa: E402
 
