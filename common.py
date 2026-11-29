@@ -44,7 +44,7 @@ def app_base() -> Path:
 BASE = app_base()
 
 # 程序版本号。发版时与 git tag（v1.x）保持一致；控制台据此对比 GitHub 最新 Release。
-VERSION = "1.3.1"
+VERSION = "1.4.1"
 
 # 移动端 UA，部分接口会对桌面 UA 直接返回异常
 UA_MOBILE = ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) "
@@ -107,6 +107,26 @@ def atomic_write_text(path, text):
 
 def atomic_write_json(path, obj, indent=1):
     atomic_write_text(path, json.dumps(obj, ensure_ascii=False, indent=indent))
+
+
+def known_dead(conf) -> bool:
+    """这个配置文件今天是否已被判定凭证过期（且没重新导入）。
+
+    run_all.py 用它跳过死号；单独的 cmcc_xunbao.py / cmcc_luck.py 等脚本
+    从控制台直接启动时也必须查一遍，否则 fj2 这种 401 号每次都被跑、
+    每次报错，把整批任务拖成「失败」。key 口径和 run_all._dead_key 一致：
+    「父目录名/文件名」。
+    """
+    conf = Path(conf)
+    try:
+        rec = (load_json(BASE / "gui_data" / "dead_tokens.json", {}) or {}).get(
+            f"{conf.parent.name}/{conf.name}")
+        if not isinstance(rec, dict):
+            return False
+        return (rec.get("mtime") == conf.stat().st_mtime
+                and rec.get("date") == date.today().isoformat())
+    except OSError:
+        return False
 
 
 def load_json(path, default=None):

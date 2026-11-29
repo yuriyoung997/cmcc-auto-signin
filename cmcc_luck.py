@@ -41,7 +41,7 @@ from pathlib import Path
 
 import requests
 
-from common import app_base, mask_phone, record_award, setup_utf8, update_json
+from common import app_base, known_dead, mask_phone, record_award, setup_utf8, update_json
 
 setup_utf8()
 
@@ -123,6 +123,9 @@ def collect_targets(key=None):
         return out
     for f in sorted(CFG_DIR.glob("*.json")):
         if key and f.stem != key:
+            continue
+        if known_dead(f):
+            print(f"  {f.stem}：凭证今天已过期，跳过（导入新 HAR 后自动恢复）")
             continue
         try:
             cfg = json.loads(f.read_text(encoding="utf-8"))
