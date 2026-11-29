@@ -912,6 +912,43 @@ class TestDashboardGuards(unittest.TestCase):
             r = dashboard.do_action({"action": act, "file": "../config.json"})
             self.assertFalse(r["ok"], act)
 
+    def test_account_delete_rejects_traversal(self):
+        """删除账号必须复用 safe_conf_path，不能删项目外的文件。"""
+        r = dashboard.do_action({"action": "account_delete", "file": "../config.json"})
+        self.assertFalse(r["ok"])
+
+    def test_account_delete_cleans_state(self):
+        """删账号：配置文件、死号标记、stats、会话都清；历史台账保留。"""
+        import json as _json
+        import tempfile
+        from pathlib import Path as _Path
+        from unittest import mock as _mock
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _Path(tmp)
+            (root / "configs").mkdir()
+            (root / "gui_data").mkdir()
+            conf = root / "configs" / "9999.json"
+            conf.write_text('{"phone": "13800001234"}', encoding="utf-8")
+            d = root / "gui_data"
+            (d / "dead_tokens.json").write_text(
+                _json.dumps({"configs/9999.json": {"mtime": 1, "date": "2026-11-29"}}),
+                encoding="utf-8")
+            (d / "stats.json").write_text(_json.dumps({
+                "9999": {"sign_days": 3}, "qwhdhub:9999": {"token": "ok"},
+                "BASS:9999": {"fodder": 100}, "其他号": {"x": 1}}), encoding="utf-8")
+            (d / "seckill_session_9999.json").write_text("{}", encoding="utf-8")
+            (d / "awards.json").write_text('{"8888": []}', encoding="utf-8")
+            with _mock.patch.object(dashboard, "BASE", root), \
+                 _mock.patch.object(dashboard, "_data_dir", lambda: d):
+                r = dashboard.do_action({"action": "account_delete", "file": "configs/9999.json"})
+            self.assertTrue(r["ok"], r)
+            self.assertFalse(conf.exists())
+            self.assertEqual(_json.loads((d / "dead_tokens.json").read_text(encoding="utf-8")), {})
+            st = _json.loads((d / "stats.json").read_text(encoding="utf-8"))
+            self.assertEqual(st, {"其他号": {"x": 1}})
+            self.assertFalse((d / "seckill_session_9999.json").exists())
+            self.assertTrue((d / "awards.json").exists())  # 历史台账保留
+
     def test_host_of(self):
         self.assertEqual(dashboard._host_of("127.0.0.1:8765"), "127.0.0.1")
         self.assertEqual(dashboard._host_of("http://localhost:8765"), "localhost")
