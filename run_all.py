@@ -28,7 +28,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from common import (RotatingLog, Tee, app_base, atomic_write_json, child_cmd, file_lock,
-                    collect_notify_settings, is_token_dead, load_awards,
+                    collect_notify_settings, load_awards,
                     load_json, load_policy, notify, notify_once, parse_result,  # noqa: F401  测试用 mock.patch.object 按字符串引用 run_all.notify，须保留
                     update_json)   # 导入即固定 UTF-8 输出
 
@@ -49,6 +49,25 @@ def note_token_dead(name: str):
     with _TOKEN_DEAD_LOCK:
         if name and name not in TOKEN_DEAD_ACCOUNTS:
             TOKEN_DEAD_ACCOUNTS.append(name)
+
+
+# 标记「凭证过期」必须收紧：common.TOKEN_DEAD 里「未登录」「过期」这类宽泛词
+# 会把「活动未报名」「奖励已过期」「今日未登录过」等业务提示也当成票失效，
+# 结果整个号当天被 known_dead 全部跳过（实测 5693 的环闽就是这么没跑的）。
+# 只有下面这些**明确单点失效**的信号才算。
+_CREDENTIAL_DEAD = re.compile(
+    r"(\"token\"\s*:\s*\"expired\""          # cmcc_sign 的 @@RESULT
+    r"|FAILED APP登录状态已过期"             # appTokenLogin 真失败
+    r"|app_token\s*失效"
+    r"|bearer_token\s*失效"
+    r"|token\s*失效[（(]?401"
+    r"|请重新抓包更新(?:该号)?(?:app_?token|bearer|凭证)?)",
+    re.I)
+
+
+def credential_dead(text: str) -> bool:
+    """只认明确的凭证失效信号，避免业务提示里的「过期/未登录」误伤整个号。"""
+    return bool(_CREDENTIAL_DEAD.search(text or ""))
 
 
 # ---- 凭证过期的号：今天不再反复请求 ----
@@ -358,9 +377,11 @@ def run_script(script: Path, conf: Path, args: list, timeout: int,
         out = (res.stdout or "").strip()
         err = (res.stderr or "").strip()
         ok = res.returncode == 0
-        # 只要输出里明说「凭证过期」就记下来，不看退出码：
+        # 只有明确的凭证失效信号才算（见 credential_dead），不看退出码：
         # 有的脚本打印完照样返回 0，只按退出码判会漏。
-        dead = is_token_dead(out) or is_token_dead(err)
+        # 注意这里不能用宽泛的 is_token_dead —— 「未登录」「过期」等业务提示
+        # 会把整个号误标成死号，导致当天所有任务跳过。
+        dead = credential_dead(out) or credential_dead(err)
         if dead:
             note_token_dead(name)
         _set_dead(conf, mtime0, dead)

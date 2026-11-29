@@ -470,7 +470,7 @@ table.fbtab{width:100%;border-collapse:collapse;font-size:var(--fs-13);table-lay
 .fbtab code{font-size:var(--fs-12);color:var(--sub)}
 .fbhead{font-size:var(--fs-13);color:var(--sub);margin:0 0 var(--sp-2);display:flex;align-items:center;gap:var(--sp-2);flex-wrap:wrap}
 .runtab tr:hover td,.fbtab tr:hover td{background:var(--card2)}
-.runtab .ok{color:var(--ok)}.runtab .bad{color:var(--bad)}
+.runtab .ok{color:var(--ok)}.runtab .bad{color:var(--bad)}.runtab .warn{color:var(--warn)}
 
 /* ===== 进度条 ===== */
 .pbar{height:.375rem;background:var(--line);border-radius:99px;overflow:hidden;margin:var(--sp-2) 0 var(--sp-1);max-width:27.5rem}

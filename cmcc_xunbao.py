@@ -55,10 +55,13 @@ REFERER = "https://wap.fj.10086.cn/bass-activityH5/pages/nationalDay2026/index"
 UA_APP = ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 "
           "(KHTML, like Gecko) Mobile/15E148/wkwebview leadeon/12.5.7/CMCCIT")
 
-# 好友助力靠真人点链接，程序替不了；「打开消息提醒」要真去开通知权限。
-# 两者都不自动上报，只报「参与天天大转盘 / 参与某活动」这类本程序真的做过的跳转任务。
+# 好友助力靠真人点链接（服务端 assist/detail 要给助力码），程序替不了，
+# 但脚本会用 mutual_assist() 多号真实互点换骰子。
+# 「打开消息提醒」（TASK_1502）经 2026-11-29 抓包证实：点一下直接
+#   POST task/report {"taskCode":"TASK_1502"} 就 +5 骰子，没有前置通知接口，
+#   重复上报服务端也返回成功（periodKey=ACTIVITY，一次性）。所以解除跳过。
 ASSIST_TASK = "TASK_1501"
-SKIP_TASKS = {ASSIST_TASK, "TASK_1502"}
+SKIP_TASKS = {ASSIST_TASK}
 
 # 加骰子任务里有两类「要真去做别的事」才成立：
 #   · 参与一起消消乐活动 → 这一轮跑过消消乐（run_all 传 --did-xxl）
@@ -69,14 +72,13 @@ XXL_TASK = "TASK_1515"
 XXL_WORD = "消消乐"
 LUCK_WORD = "大转盘"
 ASSIST_WORD = "助力"
-NOTIFY_WORD = "消息提醒"
 
 
 def task_reportable(task, did_xxl=False, did_luck=False):
     """这个加骰子任务能不能替用户上报（前提：本轮确实做过对应动作）。"""
     code = str(task.get("taskCode") or "")
     name = str(task.get("taskName") or "")
-    if code in SKIP_TASKS or ASSIST_WORD in name or NOTIFY_WORD in name:
+    if code in SKIP_TASKS or ASSIST_WORD in name:
         return False
     if code == XXL_TASK or XXL_WORD in name:
         return bool(did_xxl)
