@@ -2961,13 +2961,20 @@ class TestXunbaoTaskReport(unittest.TestCase):
     「参与一起消消乐 / 参与大转盘」这两类只有在**这一轮真跑过**时才允许报。
     """
 
-    def test_assist_and_notify_never_reported(self):
+    def test_assist_never_reported(self):
         import cmcc_xunbao as X
-        for name, code in (("好友助力（每日最多3次）", "TASK_1501"),
-                           ("打开消息提醒", "TASK_1502")):
-            t = {"taskCode": code, "taskName": name}
-            self.assertFalse(X.task_reportable(t))
-            self.assertFalse(X.task_reportable(t, True, True))
+        t = {"taskCode": "TASK_1501", "taskName": "好友助力（每日最多3次）"}
+        self.assertFalse(X.task_reportable(t))
+        self.assertFalse(X.task_reportable(t, True, True))
+
+    def test_notify_task_reported_after_har_probe(self):
+        """2026-11-29 抓包证实 TASK_1502 点一下 task/report 就 +5 骰子，
+        无前置接口、periodKey=ACTIVITY 一次性，服务端允许重复上报。"""
+        import cmcc_xunbao as X
+        t = {"taskCode": "TASK_1502", "taskName": "打开消息提醒"}
+        self.assertTrue(X.task_reportable(t))
+        self.assertTrue(X.task_reportable(t, True, True))
+        self.assertNotIn("TASK_1502", X.SKIP_TASKS)
 
     def test_xxl_task_needs_real_run(self):
         import cmcc_xunbao as X

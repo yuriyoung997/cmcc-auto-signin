@@ -205,7 +205,7 @@ export function renderKpiAndCards(){
             <button type="button" class="btn sm" data-act="qwhd-run" data-key="${a.key}" data-dry="1">只读检查</button>
             <button type="button" class="btn sm" data-act="qwhd-run" data-key="${a.key}" data-claim="1">签到+领奖</button>
             <button type="button" class="btn sm" data-act="voucher-run" data-key="${a.key}" title="领券中心：按开放时间领未领的免费券">领券</button>`
-           :html`<button type="button" class="btn sm pri" data-act="bass-card-run" data-key="${a.key}">签到</button>
+           :html`<button type="button" class="btn sm pri" data-act="bass-card-run" data-key="${a.key}" title="养成游戏签到，奖励饲料（600→900→1200g 累进），不是流量">签到领饲料</button>
             <button type="button" class="btn sm" data-act="bass-card-run" data-key="${a.key}" data-dry="1">只读检查</button>
             <button type="button" class="btn sm" data-act="bass-card-run" data-key="${a.key}" data-claim="1" data-roll="1">领奖+骰子</button>`}
         </div>
@@ -299,6 +299,6 @@ export function renderEff(){
     ? html`<tr><th>时间</th><th>任务</th><th class="num">耗时</th><th>结果</th></tr>${runs.map(r=>html`<tr>
         <td class="muted">${r.ts}</td><td>${r.label}</td>
         <td class="num">${r.sec>=60?Math.floor(r.sec/60)+'分'+Math.round(r.sec%60)+'秒':r.sec+'秒'}</td>
-        <td class="${r.ok?'ok':'bad'}">${r.ok?'成功':'失败'}</td></tr>`)}`
+        <td class="${r.ok?'ok':(r.partial?'warn':'bad')}">${r.ok?'成功':(r.partial?`部分成功 ${r.partial[0]}/${r.partial[1]}`:'失败')}</td></tr>`)}`
     : html`<tr><td class="td-empty">暂无运行记录 — 跑一次签到或刷新状态后自动记录</td></tr>`);
 }

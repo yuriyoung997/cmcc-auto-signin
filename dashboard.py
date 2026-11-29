@@ -158,10 +158,14 @@ def load_runs() -> list:
         return []
 
 
-def append_run(label: str, sec: float, ok: bool):
+def append_run(label: str, sec: float, ok: bool, partial: tuple = None):
+    """记一条运行。partial=(成功数, 总数) 时表示"部分成功"，区别于全军覆没的失败。"""
     def mutate(runs):
-        runs.append({"ts": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                     "label": label, "sec": round(sec, 1), "ok": ok})
+        rec = {"ts": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+               "label": label, "sec": round(sec, 1), "ok": ok}
+        if partial and partial[1] > 1 and 0 < partial[0] < partial[1]:
+            rec["partial"] = [partial[0], partial[1]]
+        runs.append(rec)
         del runs[:-500]
     with RUNS_LOCK:
         update_json(_data_dir() / "runs.json", mutate, default=[], indent=0)
@@ -586,6 +590,8 @@ class TaskRunner:
         rc = -1
         t0 = time.time()
         label = self.label
+        succeeded = 0        # 成功命令数（用于区分"部分成功"和"全失败"）
+        ran = 0
         try:
             for cmd, parser in steps:
                 # 点「停止」后剩余步骤不再执行：早先只杀当前子进程，
@@ -595,6 +601,9 @@ class TaskRunner:
                     break
                 self._buf = []
                 rc = self._run_one(cmd, shell)
+                ran += 1
+                if rc == 0:
+                    succeeded += 1
                 text = "".join(self._buf)
                 if parser and text and not self._cancel.is_set():
                     try:
@@ -607,7 +616,8 @@ class TaskRunner:
                     break
         finally:
             try:
-                append_run(label, time.time() - t0, rc == 0)
+                append_run(label, time.time() - t0, rc == 0 and succeeded == ran,
+                           (succeeded, ran) if ran > 1 else None)
             except Exception:
                 pass
             self.running = False
@@ -753,6 +763,12 @@ def act_refresh_status() -> dict:
         if a["token_state"] == "empty":
             RUNNER.push(f"⚠ {a['key']}（{a['plat']}）token 未配置，跳过")
             update_stats(skey, **{field: "empty"})
+            continue
+        if a["token_state"] == "expired":
+            # 已过期的号不跑只读检查：必然失败，还会把整批任务标红。
+            # 导入新 HAR 后 har_import._mark_verified 会立刻把状态改回 ok，
+            # 下次刷新自然就会带上它，不会漏掉恢复的号。
+            RUNNER.push(f"⚠ {a['key']}（{a['plat']}）凭证已过期，跳过只读检查（导入新 HAR 后自动恢复）")
             continue
         script = "cmcc_sign.py" if is_qwhd else "cmcc_fj.py"
         parser = (parse_qwhd_output if is_qwhd else parse_bass_output, skey)

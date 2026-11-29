@@ -346,10 +346,11 @@ class TestXunbao(unittest.TestCase):
             p.stop()
         self.tmp.cleanup()
 
-    def test_assist_and_notice_tasks_never_reported(self):
-        # 好友助力要真人点链接，打开消息提醒要真去开权限，程序不代做
+    def test_assist_task_never_reported(self):
+        # 好友助力要真人点链接（或用 mutual_assist 真实互点），程序不直接报
         self.assertIn("TASK_1501", self.X.SKIP_TASKS)
-        self.assertIn("TASK_1502", self.X.SKIP_TASKS)
+        # 消息提醒经抓包证实点一下就领 5 骰子，无前置动作，允许代报
+        self.assertNotIn("TASK_1502", self.X.SKIP_TASKS)
         self.assertNotIn("TASK_1514", self.X.SKIP_TASKS)   # 参与大转盘是真做过的
 
     def test_day_counters_accumulate(self):

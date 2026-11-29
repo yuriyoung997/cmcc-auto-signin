@@ -38,6 +38,7 @@ import random
 import string
 import sys
 import time
+from datetime import datetime
 
 import requests
 
@@ -384,7 +385,22 @@ def main() -> int:
 
     level = detected if detected is not None else args.level
     if level is None:
-        print("  读不到真实关卡，也没有 --level 兜底 —— 本轮不猜关卡，避免白扣次数。")
+        # 服务端关卡接口偶发失败时，用最近 3 天内的缓存关卡兜底。
+        # 超过 3 天不相信缓存（关卡可能涨了很多，拿旧关上报会白扣次数）。
+        cached = load_json(BASE / "gui_data" / "xxl_state.json", default={}) or {}
+        rec = cached.get(cfg_path.stem) if isinstance(cached, dict) else None
+        if isinstance(rec, dict):
+            try:
+                rec_day = datetime.strptime(rec.get("day", ""), "%Y-%m-%d").date()
+                fresh = (datetime.now().date() - rec_day).days <= 3
+            except Exception:
+                fresh = False
+            lv = rec.get("level")
+            if fresh and isinstance(lv, int) and lv > 0:
+                level = lv
+                print(f"  读不到服务端关卡，用 {rec.get('day')} 的缓存关卡 {lv} 兜底（仅 3 天内有效）。")
+    if level is None:
+        print("  读不到真实关卡，缓存也过期/缺失，也没有 --level 兜底 —— 本轮不猜关卡，避免白扣次数。")
         return 1
     print(f"\n参数: level={level}  star={args.star}  times={args.times}  gap={args.gap}s")
     print("提示: 中奖由服务端抽奖池决定，脚本不保证中奖；首抽大奖通常已用掉。\n")

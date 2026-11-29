@@ -117,6 +117,22 @@ export async function runGames(mode){
                     ()=>setTimeout(()=>hooks.pullState(true),3000));
   capArm(r);
 }
+// 消消乐脚本跑完才写 xxl_state.json，而 act() 对异步任务立刻返回——
+// 固定延迟 3 秒不可靠（5 局可能要 1 分钟）。轮询等任务真正结束（最多 5 分钟）
+// 再拉状态，否则卡片会一直显示「未查询」（关卡/体力不刷新）。
+const xxlAfter=()=>{
+  let n=0;
+  const tick=async()=>{
+    n++;
+    try{
+      const s=await(await fetch('/api/logs')).json();
+      if(!s.running){hooks.pullState(true);return;}
+    }catch(_){}
+    if(n<150)setTimeout(tick,2000);   // 最多等 5 分钟
+  };
+  setTimeout(tick,1000);
+};
+
 export async function runXxl(){
   if(!await askConfirm('消消乐属于伪造游戏通关成绩，中奖靠服务端概率，确定要跑吗？',{okText:'开始执行',danger:true}))return;
   const STATE=store.state;
@@ -124,7 +140,7 @@ export async function runXxl(){
   capStart('xxl');
   act({action:'xxl_run',file:V('xxlFile'),
        level:(x.level!=null?x.level:49),star:(x.star!=null?x.star:3),
-       times:(x.times!=null?x.times:5),gap:(x.gap!=null?x.gap:12)})
+       times:(x.times!=null?x.times:5),gap:(x.gap!=null?x.gap:12)},xxlAfter)
     .then(capArm);
 }
 export async function runXxlAll(){
@@ -132,16 +148,16 @@ export async function runXxlAll(){
   const STATE=store.state;
   const x=((STATE&&STATE.policy)||{}).xxl||{};
   capStart('xxl');
-  act({action:'xxl_all',times:(x.times!=null?x.times:5)}).then(capArm);
+  act({action:'xxl_all',times:(x.times!=null?x.times:5)},xxlAfter).then(capArm);
 }
-export function xxlQuery(){capStart('xxl');act({action:'xxl_run',file:V('xxlFile'),dry:1}).then(capArm);}
+export function xxlQuery(){capStart('xxl');act({action:'xxl_run',file:V('xxlFile'),dry:1},xxlAfter).then(capArm);}
 export function detectLevel(){
   capStart('xxl',lines=>{
     const m=lines.join('\n').match(/当前真实关卡:\s*(\d+)/);
     if(m)toast('当前真实关卡 '+m[1]+'（运行时自动使用，不用手填）');
     else toast('没读到关卡号（可能凭证失效），看下方输出',true);
   });
-  act({action:'xxl_run',file:V('xxlFile'),dry:1}).then(capArm);
+  act({action:'xxl_run',file:V('xxlFile'),dry:1},xxlAfter).then(capArm);
 }
 export async function runSeckill(){
   const STATE=store.state;
