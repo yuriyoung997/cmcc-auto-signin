@@ -839,12 +839,24 @@ def _ver_tuple(s: str) -> tuple:
     return tuple(int(x) for x in re.findall(r"\d+", s or "")[:3]) or (0,)
 
 
+def _log_update(msg: str):
+    """把每次检查更新记到 gui_data/update_check.log（独立于任务日志，不干扰控制台）。"""
+    try:
+        path = _data_dir() / "update_check.log"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as f:
+            f.write(datetime.now().strftime("%Y-%m-%d %H:%M:%S") + "  " + str(msg) + "\n")
+    except Exception:
+        pass       # 日志失败绝不影响检测本身
+
+
 def check_update(timeout: float = 4.0) -> dict:
     """对比当前版本与 GitHub 最新 Release。
 
     返回 {current, has_update, latest?, url?, name?, published_at?, error?}。
     任何网络/解析异常都收敛成 error 字段，调用方不会拿到异常。
     """
+    _log_update(f"检查更新开始（当前 v{VERSION}，超时 {timeout}s）")
     info = {"current": VERSION, "has_update": False}
     api = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
     try:
@@ -856,10 +868,12 @@ def check_update(timeout: float = 4.0) -> dict:
             data = json.loads(r.read().decode("utf-8"))
     except Exception as e:
         info["error"] = (str(e) or e.__class__.__name__)[:140]
+        _log_update(f"检查更新失败：{info['error']}")
         return info
     latest = str(data.get("tag_name") or "").lstrip("vV")
     if not latest:
         info["error"] = "Release 缺少 tag_name"
+        _log_update(f"检查更新失败：{info['error']}")
         return info
     info.update({
         "latest": latest,
@@ -868,6 +882,8 @@ def check_update(timeout: float = 4.0) -> dict:
         "name": data.get("name") or "",
         "published_at": (data.get("published_at") or "")[:10],
     })
+    _log_update(f"检查更新完成：当前 v{VERSION} / 最新 v{latest} → " +
+                ("发现新版本" if info["has_update"] else "已是最新"))
     return info
 
 
