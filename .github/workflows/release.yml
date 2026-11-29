@@ -80,7 +80,7 @@ jobs:
           # 3. 辅助脚本、批处理、配置模板与说明文档
           $otherFiles = @(
             "pull_token_iphone.js", "config.example.json", "config_fj.example.json",
-            "requirements.txt", "app.ico", "README.md", "LICENSE"
+            "requirements.txt", "app.ico", "README.md", "LICENSE", "CHANGELOG.md"
           )
           foreach ($f in $otherFiles) {
             if (Test-Path $f) { Copy-Item $f -Destination $pkgDir }
@@ -117,16 +117,46 @@ jobs:
             "$exeHash  签到领福利.exe"
           ) | Out-File -FilePath "SHA256SUMS.txt" -Encoding utf8
 
+          # 6. 从 CHANGELOG.md 提取当前版本说明，作为 Release 正文
+          $ver = $tag.TrimStart('v')
+          $notes = ""
+          if (Test-Path "CHANGELOG.md") {
+            $lines = Get-Content "CHANGELOG.md" -Encoding utf8
+            $start = -1
+            for ($i = 0; $i -lt $lines.Count; $i++) {
+              if ($lines[$i] -match "^## v" ) {
+                if ($start -ge 0) { break }
+                if ($lines[$i] -match "^##\s+v[0-9\.]+\s*\(" -and $lines[$i] -match [regex]::Escape("v$ver")) { $start = $i }
+              }
+            }
+            if ($start -ge 0) {
+              $end = $lines.Count
+              for ($i = $start + 1; $i -lt $lines.Count; $i++) {
+                if ($lines[$i] -match "^## ") { $end = $i; break }
+              }
+              $notes = ($lines[$start..($end - 1)] -join "`n").Trim()
+            }
+          }
+          if (-not $notes) { $notes = "版本 $tag（详见 CHANGELOG.md）" }
+          @"
+          ### 本版本更新（$tag）
+
+          $notes
+
+          ---
+
+          ### 使用说明（Windows 便携版）
+          - 下载并解压 ``cmcc-auto-signin-$tag-win64.zip`` 后，直接双击 **``签到领福利.exe``** 即可启动控制台（**无需安装 Python**；仅在配置 Windows 计划任务 ``run_*.bat`` 时需要安装 Python 3.9+）。
+          - **切勿单独把 ``签到领福利.exe`` 移出解压目录**：它通过 ``--run-script`` 执行同目录下的 ``cmcc_*.py`` 任务脚本，保持完整目录结构才能正常运行。
+          - PyInstaller 打包的可执行文件偶发杀毒软件误报；如介意，可直接从本仓库下载源码并运行 ``run_gui.bat``。
+          "@ | Out-File -FilePath "RELEASE_BODY.md" -Encoding utf8
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           generate_release_notes: true
-          body: |
-            ### 使用说明（Windows 便携版）
-            - 下载并解压 `cmcc-auto-signin-${{ steps.meta.outputs.tag }}-win64.zip` 后，直接双击 **`签到领福利.exe`** 即可启动控制台（**无需安装 Python**；仅在配置 Windows 计划任务 `run_*.bat` 时需要安装 Python 3.9+）。
-            - **切勿单独把 `签到领福利.exe` 移出解压目录**：它通过 `--run-script` 执行同目录下的 `cmcc_*.py` 任务脚本，保持完整目录结构才能正常运行。
-            - PyInstaller 打包的可执行文件偶发杀毒软件误报；如介意，可直接从本仓库下载源码并运行 `run_gui.bat`。
+          body_path: RELEASE_BODY.md
           files: |
             cmcc-auto-signin-*-win64.zip
             SHA256SUMS.txt
