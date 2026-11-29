@@ -88,5 +88,33 @@ class TestApi(unittest.TestCase):
         call.assert_called_once_with(mock.ANY, "ref", "GET", F.LOTTERY_PATH)
 
 
+class TestMain(unittest.TestCase):
+    def _main(self, argv, **patches):
+        with mock.patch.object(sys, "argv", ["cmcc_flipcard.py"] + argv):
+            return F.main()
+
+    def test_all_uses_app_base_configs(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / "configs").mkdir()
+            (Path(td) / "configs" / "x.json").write_text("{}", encoding="utf-8")
+            with mock.patch.object(F, "app_base", return_value=Path(td)),                  mock.patch.object(F, "Config") as C,                  mock.patch.object(F, "run", return_value=[]) as run:
+                C.return_value.validate.return_value = None
+                rc = self._main(["--all"])
+        self.assertEqual(rc, 0)
+        run.assert_called_once()
+        self.assertEqual(Path(C.call_args[0][0]).parent, Path(td) / "configs")
+
+    def test_exception_returns_nonzero(self):
+        with mock.patch.object(F, "Config") as C,              mock.patch.object(Path, "is_file", return_value=True),              mock.patch.object(F, "run", side_effect=RuntimeError("boom")):
+            C.return_value.validate.return_value = None
+            C.return_value.phone = "13800138000"
+            rc = self._main(["--config", "a.json", "--no-notify"])
+        self.assertEqual(rc, 1)
+
+    def test_missing_config_returns_nonzero(self):
+        self.assertEqual(self._main(["--config", "no_such_file.json"]), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

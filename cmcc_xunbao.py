@@ -378,6 +378,17 @@ def _run_activity(api, tag, phone_hint, args):
             dice = int(d.get("diceBalance") or 0)
             can_roll = bool(d.get("canRoll"))
             print(f"    上报后骰子 {dice} 个")
+            # 重拉任务列表，让落盘的任务状态反映上报结果；失败则保留旧状态
+            try:
+                tl2 = call("task/list")
+                if tl2.get("ok"):
+                    new_tasks = (tl2.get("data") or {}).get("tasks")
+                    if new_tasks:
+                        tasks = new_tasks
+            except XunbaoRequestError:
+                raise
+            except Exception:
+                pass
 
     # ---- 领取待领取奖品 ----
     new_prizes = []

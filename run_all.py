@@ -992,7 +992,11 @@ def main():
                         ch["bark_url"], ch["serverchan_sendkey"], hours=20,
                         pushplus_token=ch["pushplus_token"])
 
-    return 0 if good == len(results) else 1
+    # 口径：跳过的过期号不算失败。只要失败项都是「凭证已过期/已跳过」的号，
+    # 其余全成功就返回 0，避免 Windows 任务计划把每小时那轮一直显示成「失败」。
+    # 仍有真失败（普通账号出错）才返回 1。
+    real_bad = [r for r in results if not r[2] and r[1] not in TOKEN_DEAD_ACCOUNTS]
+    return 1 if real_bad else 0
 
 
 if __name__ == "__main__":
