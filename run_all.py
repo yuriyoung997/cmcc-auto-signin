@@ -372,8 +372,13 @@ def run_script(script: Path, conf: Path, args: list, timeout: int,
     t0 = time.time()
     ok = False
     try:
-        res = subprocess.run(cmd, capture_output=True, text=True,
-                             encoding="utf-8", errors="ignore", timeout=timeout)
+        # 子进程默认按系统代码页输出（Windows CI 上是 GBK），用 utf-8 解码会把
+        # 「token 失效（401）」这类中文全 ignore 掉，导致凭证过期判定失效。
+        # 强制子进程的 stdout/stderr 用 UTF-8，和脚本里的 setup_utf8() 一致。
+        env = dict(os.environ)
+        env["PYTHONIOENCODING"] = "utf-8"
+        res = subprocess.run(cmd, capture_output=True, text=True, env=env,
+                             encoding="utf-8", errors="replace", timeout=timeout)
         out = (res.stdout or "").strip()
         err = (res.stderr or "").strip()
         ok = res.returncode == 0
