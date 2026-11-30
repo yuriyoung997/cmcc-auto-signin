@@ -1001,6 +1001,12 @@ class TestDashboardGuards(unittest.TestCase):
                 "BASS:9999": {"fodder": 100}, "其他号": {"x": 1}}), encoding="utf-8")
             (d / "seckill_session_9999.json").write_text("{}", encoding="utf-8")
             (d / "awards.json").write_text('{"8888": []}', encoding="utf-8")
+            (d / "token_life").mkdir()
+            (d / "token_life" / "9999.json").write_text('{"state": "expired"}', encoding="utf-8")
+            (d / "token_life" / "8888.json").write_text('{"state": "alive"}', encoding="utf-8")
+            (root / ".cmcc_jwt_cache_9999.json").write_text("{}", encoding="utf-8")
+            (d / "mail_need.json").write_text(_json.dumps(
+                {"needed": True, "accounts": ["...9999"]}), encoding="utf-8")
             with _mock.patch.object(dashboard, "BASE", root), \
                  _mock.patch.object(dashboard, "_data_dir", lambda: d):
                 r = dashboard.do_action({"action": "account_delete", "file": "configs/9999.json"})
@@ -1011,6 +1017,13 @@ class TestDashboardGuards(unittest.TestCase):
             self.assertEqual(st, {"其他号": {"x": 1}})
             self.assertFalse((d / "seckill_session_9999.json").exists())
             self.assertTrue((d / "awards.json").exists())  # 历史台账保留
+            # 总览「票据已失效」读 token_life：已删账号的探针结果必须一起清，别号的不能动
+            self.assertFalse((d / "token_life" / "9999.json").exists())
+            self.assertTrue((d / "token_life" / "8888.json").exists())
+            self.assertFalse((root / ".cmcc_jwt_cache_9999.json").exists())
+            need = _json.loads((d / "mail_need.json").read_text(encoding="utf-8"))
+            self.assertEqual(need["accounts"], [])
+            self.assertFalse(need["needed"])
 
     def test_host_of(self):
         self.assertEqual(dashboard._host_of("127.0.0.1:8765"), "127.0.0.1")
