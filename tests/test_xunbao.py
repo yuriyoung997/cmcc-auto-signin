@@ -277,11 +277,44 @@ class TestMutualAssist(unittest.TestCase):
         directory = self.state.parent
         (directory / "a.json").write_text('{"phone":"13800138000"}', encoding="utf-8")
         with mock.patch.dict(run_all.PLATFORMS, {"bass": {"dir": directory}}), \
+                mock.patch.object(X, "activity_ended", return_value=(False, "")), \
                 mock.patch.object(X, "mutual_assist", return_value={"expired": ["a"]}), \
                 mock.patch.object(run_all, "run_script", return_value=("...8000", True, 0, "")), \
                 mock.patch.object(run_all, "TOKEN_DEAD_ACCOUNTS", []), redirect_stdout(io.StringIO()):
             run_all.run_xunbao(dry_run=False, mutual=True)
             self.assertEqual(run_all.TOKEN_DEAD_ACCOUNTS, ["...8000"])
+
+
+class TestActivityEnded(unittest.TestCase):
+    def _ended(self, resp):
+        with mock.patch.object(X, "collect_targets", return_value=[("a", "1", "t")]), \
+                mock.patch.object(X, "Xunbao") as xb:
+            xb.return_value.call.return_value = resp
+            return X.activity_ended()
+
+    def test_past_end_time_is_ended(self):
+        r = {"ok": True, "code": 0, "data": {"activityPeriod": "P", "endTime": "20200101000000"}}
+        self.assertTrue(self._ended(r)[0])
+
+    def test_future_end_time_is_running(self):
+        r = {"ok": True, "code": 0, "data": {"endTime": "29990101000000"}}
+        self.assertFalse(self._ended(r)[0])
+
+    def test_code_7013_is_ended(self):
+        self.assertTrue(self._ended({"ok": False, "code": 7013})[0])
+
+    def test_failure_is_fail_open(self):
+        self.assertFalse(self._ended({"ok": False, "code": 500})[0])
+
+    def test_run_all_skips_when_ended(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "a.json").write_text('{"phone":"13800138000"}', encoding="utf-8")
+            with mock.patch.dict(run_all.PLATFORMS, {"bass": {"dir": d}}), \
+                    mock.patch.object(X, "activity_ended", return_value=(True, "已结束")), \
+                    mock.patch.object(run_all, "run_script") as rs, redirect_stdout(io.StringIO()):
+                self.assertEqual(run_all.run_xunbao(dry_run=False, mutual=True), [])
+                rs.assert_not_called()
 
 
 class TestRunAllXunbaoAccountTasks(unittest.TestCase):
@@ -304,6 +337,7 @@ class TestRunAllXunbaoAccountTasks(unittest.TestCase):
             with mock.patch.object(run_all, "BASE", base), \
                     mock.patch.dict(run_all.PLATFORMS, {"bass": {"dir": configs}}), \
                     mock.patch.object(run_all, "run_script", side_effect=child) as run, \
+                    mock.patch.object(X, "activity_ended", return_value=(False, "")), \
                     mock.patch.object(run_all, "load_policy", return_value={}), \
                     mock.patch.object(run_all, "TOKEN_DEAD_ACCOUNTS", []), \
                     mock.patch.dict(run_all.os.environ), mock.patch.object(sys, "argv", argv), \
