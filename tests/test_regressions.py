@@ -1007,6 +1007,8 @@ class TestDashboardGuards(unittest.TestCase):
             (root / ".cmcc_jwt_cache_9999.json").write_text("{}", encoding="utf-8")
             (d / "mail_need.json").write_text(_json.dumps(
                 {"needed": True, "accounts": ["...9999"]}), encoding="utf-8")
+            (d / "luck_state.json").write_text(_json.dumps({"9999": {"x": 1}, "8888": {"x": 2}}), encoding="utf-8")
+            (d / "daily_state.json").write_text(_json.dumps({"9999": {"x": 1}}), encoding="utf-8")
             with _mock.patch.object(dashboard, "BASE", root), \
                  _mock.patch.object(dashboard, "_data_dir", lambda: d):
                 r = dashboard.do_action({"action": "account_delete", "file": "configs/9999.json"})
@@ -1024,6 +1026,9 @@ class TestDashboardGuards(unittest.TestCase):
             need = _json.loads((d / "mail_need.json").read_text(encoding="utf-8"))
             self.assertEqual(need["accounts"], [])
             self.assertFalse(need["needed"])
+            # 全国号只清 luck_state；福建专属的 daily_state 同尾号快照不能误清
+            self.assertEqual(_json.loads((d / "luck_state.json").read_text(encoding="utf-8")), {"8888": {"x": 2}})
+            self.assertIn("9999", _json.loads((d / "daily_state.json").read_text(encoding="utf-8")))
 
     def test_host_of(self):
         self.assertEqual(dashboard._host_of("127.0.0.1:8765"), "127.0.0.1")

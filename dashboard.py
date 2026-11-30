@@ -1387,6 +1387,15 @@ def do_action(body: dict):
             except Exception as e:
                 _swallow("account_delete.mail_need", e)
 
+        # 6) 按账号尾号分键的「当前状态」快照（不是到账台账）：总览/活动页会逐号读它们，
+        #    留着已删号会冒出陈旧的提醒（如福袋待领）。福建号 → daily/flowbank，全国号 → luck。
+        snap = ("daily_state.json", "flowbank_state.json") if plat == "BASS" else ("luck_state.json",)
+        for name in snap:
+            try:
+                update_json(_data_dir() / name, lambda d: d.pop(key, None), default={})
+            except Exception as e:
+                _swallow("account_delete.snapshot", e)
+
         return {"ok": True, "msg": f"已删除账号 {f.name}（历史到账台账保留）"}
 
     if act == "settings_save":
