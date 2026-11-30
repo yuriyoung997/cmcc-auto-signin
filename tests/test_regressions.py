@@ -290,6 +290,69 @@ class TestRunAllRouting(unittest.TestCase):
             self.assertIn("超时", text)
 
 
+class TestBatchRunPersistsSignState(unittest.TestCase):
+    """批量跑（晨间计划任务 / 一键签到）也要把签到状态写进 stats.json。
+
+    2026-11-30 的真实故障：11:40 的晨间任务和 12:32 的一键签到都签到成功了，
+    但两条路都走 run_all 子进程，而 stats 只有「单号按钮」才会写，于是总览
+    一直停在上一次单号操作（11-29 15:39）的日期上，卡片显示「今日未签」。
+    """
+
+    def _texts(self, tmp):
+        dq = _fake_config_dir(tmp, "configs")
+        db = Path(tmp) / "configs_fj"
+        db.mkdir(parents=True, exist_ok=True)
+        (db / "fj1.json").write_text(json.dumps({"phone": "13800001234",
+                                                 "bearer_token": "tok"}), encoding="utf-8")
+        return {
+            dq / "1234.json": '@@RESULT {"plat": "qwhd", "token": "ok", "sign_days": 27,'
+                              ' "today_signed": true, "flow_mb": 0.0, "tasks": 0, "dry_run": false}',
+            db / "fj1.json": '@@RESULT {"plat": "bass", "key": "fj1", "token": "ok",'
+                             ' "fodder": 650, "stage": "四阶 3000/25000", "today_signed": true,'
+                             ' "flow_mb": 0.0, "tasks": 0, "feeds": 0, "dry_run": false}',
+        }
+
+    def test_run_platform_persists_today_signed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp) / "gui_data"
+            data.mkdir()
+            texts = self._texts(tmp)
+
+            def fake_run_one(platform_key, conf, dry_run, extra, idx=1, total=1):
+                return (conf.stem, True, 1.0, texts[conf])
+
+            with mock.patch.object(run_all, "run_one", fake_run_one), \
+                 mock.patch.object(dashboard, "_data_dir", return_value=data), \
+                 redirect_stdout(io.StringIO()):
+                run_all.run_platform("qwhd", [Path(tmp) / "configs" / "1234.json"], False, [])
+                run_all.run_platform("bass", [Path(tmp) / "configs_fj" / "fj1.json"], False, [])
+
+            st = json.loads((data / "stats.json").read_text(encoding="utf-8"))
+            self.assertEqual(st["qwhdhub:1234"]["today_signed_qwhd"], dashboard.TODAY())
+            self.assertEqual(st["qwhdhub:1234"]["sign_days"], 27)
+            self.assertEqual(st["BASS:fj1"]["today_signed_bass"], dashboard.TODAY())
+            self.assertEqual(st["BASS:fj1"]["fodder"], 650)
+
+    def test_non_sign_platform_results_are_ignored(self):
+        """doumi 等其它脚本的 @@RESULT 不该被当成签到结果写进来。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp) / "gui_data"
+            data.mkdir()
+            dq = _fake_config_dir(tmp, "configs")
+            conf = dq / "1234.json"
+            text = '@@RESULT {"plat": "doumi", "token": "ok", "growth": 290, "signed": true}'
+
+            def fake_run_one(platform_key, conf, dry_run, extra, idx=1, total=1):
+                return (conf.stem, True, 1.0, text)
+
+            with mock.patch.object(run_all, "run_one", fake_run_one), \
+                 mock.patch.object(dashboard, "_data_dir", return_value=data), \
+                 redirect_stdout(io.StringIO()):
+                run_all.run_platform("doumi", [conf], False, [])
+
+            self.assertFalse((data / "stats.json").exists())
+
+
 # ======================================================================
 # 消消乐退出码
 # ======================================================================

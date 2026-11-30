@@ -650,7 +650,9 @@ class TaskRunner:
 
 
 _data_dir().mkdir(exist_ok=True)
-RUNNER = TaskRunner(_data_dir() / "console.log")
+# run_all 子进程为了写 stats 会 import 本模块：此时不能碰 console.log
+# （TaskRunner 启动会读入并重写它，会跟 GUI 进程的追加互相覆盖）。
+RUNNER = TaskRunner(None if os.environ.get("CMCC_NO_RUNNER_PERSIST") else _data_dir() / "console.log")
 
 
 def py(*args):
