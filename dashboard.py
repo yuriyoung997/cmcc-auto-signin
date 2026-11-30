@@ -1366,6 +1366,27 @@ def do_action(body: dict):
         except Exception:
             pass
 
+        # 5) 全国签到专属的旁路状态：票据寿命探针结果 / jwt 缓存 / 「需要新 HAR」名单。
+        #    总览「票据已失效」提示读的就是 token_life/*.json，不清会一直挂着已删账号。
+        #    福建（BASS）配置不产生这些文件，且同尾号的全国账号可能还在，只在删全国账号时清。
+        if plat == "qwhdhub":
+            for extra in (_data_dir() / "token_life" / f"{key}.json",
+                          BASE / f".cmcc_jwt_cache_{key}.json"):
+                try:
+                    extra.unlink(missing_ok=True)
+                except OSError as e:
+                    _swallow("account_delete.extra", e)
+            try:
+                def _drop_need(d):
+                    accs = d.get("accounts")
+                    if isinstance(accs, list):
+                        d["accounts"] = [a for a in accs if not str(a).endswith(key)]
+                        if not d["accounts"]:
+                            d["needed"] = False
+                update_json(_data_dir() / "mail_need.json", _drop_need, default={})
+            except Exception as e:
+                _swallow("account_delete.mail_need", e)
+
         return {"ok": True, "msg": f"已删除账号 {f.name}（历史到账台账保留）"}
 
     if act == "settings_save":
