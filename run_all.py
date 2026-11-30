@@ -30,7 +30,7 @@ from pathlib import Path
 from common import (RotatingLog, Tee, app_base, atomic_write_json, child_cmd, file_lock,
                     collect_notify_settings, load_awards,
                     load_json, load_policy, notify, notify_once, parse_result,  # noqa: F401  测试用 mock.patch.object 按字符串引用 run_all.notify，须保留
-                    update_json)   # 导入即固定 UTF-8 输出
+                    stats_key, update_json)   # 导入即固定 UTF-8 输出
 
 BASE = app_base()
 
@@ -432,6 +432,32 @@ def run_one(platform_key: str, conf: Path, dry_run: bool, extra: list,
                       label_of(conf, p["id_field"]), idx, total)
 
 
+def _apply_sign_stats(conf: Path, text: str):
+    """把一个账号的 @@RESULT 写回 stats.json（今日签到状态就在里面）。
+
+    dashboard 只在「单号按钮」那几条路径上挂了 parser；run_all 是独立子进程
+    （计划任务、一键签到、各个 bat 都走它），以前整批跑完不写库。结果晨间任务
+    明明签到成功，总览卡片仍停在上一次单号操作的时间，还显示「今日未签」。
+    """
+    payload = parse_result(text)
+    if not payload:
+        return
+    plat = payload.get("plat")
+    if plat not in ("qwhd", "bass"):
+        return
+    # 延迟导入：单独跑 bat / 计划任务时不必把整个控制台模块拉起来
+    try:
+        os.environ["CMCC_NO_RUNNER_PERSIST"] = "1"   # 别让 import 重写 GUI 正在用的 console.log
+        import dashboard
+        if plat == "qwhd":
+            dashboard._apply_qwhd_result(stats_key("qwhdhub", conf.stem), payload)
+        else:
+            dashboard._apply_bass_result(stats_key("BASS", conf.stem), payload)
+    except Exception as e:
+        # 统计写不进去不能把这一轮签到拖垮，但也别静默——总览会一直停在旧状态
+        print(f"  ! {conf.stem} 签到统计写入失败：{e}")
+
+
 def run_platform(key: str, confs: list, dry_run: bool, extra: list,
                  delay: int = 0, *, feed_policy=None, feed_args=()) -> list:
     """跑一个平台下的所有账号。
@@ -462,6 +488,7 @@ def run_platform(key: str, confs: list, dry_run: bool, extra: list,
     if delay:
         for i, conf in enumerate(confs, 1):
             name, ok, sec, text = run_account(conf, i)
+            _apply_sign_stats(conf, text)
             print(text)
             results.append((key, name, ok, sec))
             if i < total:
@@ -475,8 +502,9 @@ def run_platform(key: str, confs: list, dry_run: bool, extra: list,
         # 提交顺序固定，取结果也按顺序，输出不会交错
         futs = [ex.submit(run_account, c, i)
                 for i, c in enumerate(confs, 1)]
-        for fut in futs:
+        for fut, conf in zip(futs, confs):
             name, ok, sec, text = fut.result()
+            _apply_sign_stats(conf, text)
             print(text)
             results.append((key, name, ok, sec))
     return results
