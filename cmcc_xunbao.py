@@ -116,6 +116,28 @@ def collect_targets(key=None):
     return out
 
 
+def activity_ended():
+    """用第一个可用账号问一次活动状态：本期已过结束时间则返回 (True, 说明)。
+
+    取不到状态一律按「没结束」处理（fail-open），不能因为查询失败就停掉整个活动。
+    """
+    for _tag, _phone, tok in collect_targets():
+        try:
+            r = Xunbao(tok).call("activity/status")
+        except Exception:
+            return False, ""
+        if str(r.get("code")) == "401":
+            continue
+        if str(r.get("code")) == "7013":
+            return True, "本期活动已结束"
+        act = (r.get("data") or {}) if r.get("ok") else {}
+        end = str(act.get("endTime") or "")
+        if len(end) == 14 and end.isdigit() and end < time.strftime("%Y%m%d%H%M%S"):
+            return True, f"活动期 {act.get('activityPeriod')} 已于 {end} 结束"
+        return False, ""
+    return False, ""
+
+
 def mutual_assist(dry_run=False):
     """按号对记录当月助力，按助力者记录当天额度，返回遇到 401 的配置名。"""
     targets = collect_targets()

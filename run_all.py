@@ -684,6 +684,16 @@ def run_xunbao(dry_run: bool, tasks: bool = False,
         print("环闽寻宝：缺少 cmcc_xunbao.py。")
         return [("xunbao", "环闽寻宝", False, 0)]
 
+    # 活动期结束后所有接口都回 7013，白跑一轮还刷失败；下一期上线后自动恢复
+    try:
+        import cmcc_xunbao as XB
+        ended, why = XB.activity_ended()
+    except Exception:
+        ended, why = False, ""
+    if ended:
+        print(f"环闽寻宝记：{why}，跳过（新一期开启后自动恢复）。")
+        return []
+
     print(f"\n环闽寻宝记 · {len(confs)} 个福建账号")
     if mutual:
         # 先跑多号互助力，让本轮投骰能用上新获得的骰子
