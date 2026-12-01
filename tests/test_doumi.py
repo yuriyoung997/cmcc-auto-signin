@@ -112,5 +112,33 @@ class CredentialMarkTest(unittest.TestCase):
         self.assertFalse(run_all.credential_dead(out))
 
 
+class DoumiDoesNotPoisonAccountTest(unittest.TestCase):
+    """豆米 app_token 失效不能把整个号标成当天死号（签到靠 jwt，照常可用）。"""
+
+    def _run(self, script_name):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            conf = Path(tmp) / "9.json"
+            conf.write_text("{}", encoding="utf-8")
+            res = mock.Mock(returncode=1, stdout="（app_token 失效，请重新抓包更新凭证）", stderr="")
+            with mock.patch.object(run_all.subprocess, "run", return_value=res), \
+                    mock.patch.object(run_all, "_set_dead") as sd, \
+                    mock.patch.object(run_all, "known_dead", return_value=False), \
+                    mock.patch.object(run_all, "TOKEN_DEAD_ACCOUNTS", []):
+                run_all.run_script(Path(tmp) / script_name, conf, [], 5)
+                return sd.called, list(run_all.TOKEN_DEAD_ACCOUNTS)
+
+    def test_doumi_failure_does_not_mark_dead(self):
+        called, dead = self._run("cmcc_doumi.py")
+        self.assertFalse(called)
+        self.assertEqual(dead, [])
+
+    def test_other_script_still_marks_dead(self):
+        called, dead = self._run("cmcc_sign.py")
+        self.assertTrue(called)
+        self.assertTrue(dead)
+
+
 if __name__ == "__main__":
     unittest.main()

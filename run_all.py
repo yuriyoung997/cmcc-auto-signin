@@ -388,9 +388,12 @@ def run_script(script: Path, conf: Path, args: list, timeout: int,
         # 注意这里不能用宽泛的 is_token_dead —— 「未登录」「过期」等业务提示
         # 会把整个号误标成死号，导致当天所有任务跳过。
         dead = credential_dead(out) or credential_dead(err)
-        if dead:
-            note_token_dead(name)
-        _set_dead(conf, mtime0, dead)
+        # 豆米只认 app_token（几小时寿命），签到靠 jwt 续期照常可用；豆米的
+        # 「app_token 失效」不能把整个号标成死号，也不能清掉别的脚本留下的标记。
+        if script.name != "cmcc_doumi.py":
+            if dead:
+                note_token_dead(name)
+            _set_dead(conf, mtime0, dead)
         if head:
             buf.append(head)
         weekly_limit = "本周已领，达到每周限领一次"
