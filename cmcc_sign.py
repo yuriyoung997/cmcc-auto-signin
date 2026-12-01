@@ -194,12 +194,12 @@ def exchange_session(cfg: Config, *, use_jwt_cache=True) -> tuple[requests.Sessi
         B. jwt + 伪造 token       → FAILED
         C. jwt + 真实 app_token   → SUCCESS
       说明服务端真正校验的是 `token`（App 票据），`jwtToken` 单独用通不过。
-    - 因此「用缓存 jwt 免票据续期」这条路**当前不成立**。第②步保留仅作兜底，
-      万一服务端以后放开策略就能自动受益；它失败时立即回落到第③步。
+    - **2026-12-01 复测：服务端已放开**，只带缓存 jwt 的第②步现在能成功（4 个号
+      凭证链龄 1.7~11.5 天仍在续）。策略可能再变，所以失败时仍立即回落到第③步。
     - 登录成功后服务端会下发新的 jwt 与 QWHD_SESSION_TOKEN，jwt 仍写回缓存备用
       （它可能用于 App 的其它接口，HAR 里没有直接使用的痕迹）。
-    - 净效果：**登录依赖 app_token**，其寿命约 30 分钟；靠定时重跑只能延后失效，
-      不能真正续命。
+    - 净效果：jwt 链只要每天至少续一次就不断；app_token 寿命很短，只在 jwt 失效、
+      回落第③步时才需要。
     """
     s = requests.Session()
     # 直连：绕过系统/环境变量代理，避免本机抓包工具的 MITM 证书干扰 SSL 验证
@@ -224,7 +224,7 @@ def exchange_session(cfg: Config, *, use_jwt_cache=True) -> tuple[requests.Sessi
         "took": random.randint(120, 900),
     }
 
-    # ② 尝试用缓存 jwt 免票据续期（实测当前不成立，仅作兜底：万一服务端放开策略）
+    # ② 尝试用缓存 jwt 免票据续期（2026-12-01 实测可用；失败回落 ③）
     resp = None
     cached = load_jwt_cache(cfg) if use_jwt_cache else None
     if cached:
