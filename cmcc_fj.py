@@ -837,6 +837,9 @@ def main():
     ap.add_argument("--continue-stage", action="store_true",
                     help="阶段满时调用 continuousStage 直接升阶（放弃本阶奖品）。"
                          "与 --auto-claim 互斥：领奖走 --auto-claim，升阶走本参数")
+    ap.add_argument("--only", action="store_true",
+                    help="仅执行本次勾选的写操作：跳过无条件的签到与领每日奖励。"
+                         "状态查询（只读）仍会进行。手动执行只勾某项时用这个")
     ap.add_argument("--config", default="config_fj.json", help="配置文件路径")
     args = ap.parse_args()
 
@@ -996,7 +999,11 @@ def main():
     # 签到 6 点才开放，连签奖励是累进的（实测 600 → 900 → 1200g），断一天就重置回第一天。
     # 所以每小时轮询（--daily-only）也必须补签，不能只赌 08:30 那一次开机。
     print("\n[执行]")
-    if signed:
+    if args.only:
+        # 手动执行「只勾了某一项」时，签到 / 领每日奖励不是勾选项，
+        # 默认跑会连这两件一起做，容易误领。--only 下明确跳过。
+        print("  -  --only：跳过签到与领每日奖励（仅执行勾选的写操作）")
+    elif signed:
         print("  -  今日已签到，跳过")
     elif not sign_open:
         print(f"  -  未到签到开放时间（{(sign_data or {}).get('signBeginHour') or 6} 点后自动补签）")
@@ -1012,7 +1019,9 @@ def main():
                 sign_data["todaySign"] = True
 
     # ---------- 领每日奖励 ----------
-    if claimable > 0:
+    if args.only:
+        pass  # 签到段已打印跳过说明，这里不再重复
+    elif claimable > 0:
         pause()
         r = call(s, cfg, "daily_receive")
         if show("领每日奖励", r):

@@ -57,7 +57,7 @@ export async function runBass(){
   const warn=[];if($('bTasks').checked)warn.push('养成浏览任务（空报伪造）');if($('bFb').checked)warn.push('流量银行任务（空报伪造）');
   if(warn.length&&!await askConfirm('本次将执行伪造浏览类任务：\n- '+warn.join('\n- ')+'\n\n确定继续吗？',{okText:'确认执行',danger:true}))return;
   capStart('bass');
-  act({action:'bass_run',key:V('bassRunKey'),dry:$('bDry').checked?1:0,claim:$('bClaim').checked?1:0,roll:$('bRoll').checked?1:0,
+  act({action:'bass_run',key:V('bassRunKey'),only:$('bOnly').checked?1:0,dry:$('bDry').checked?1:0,claim:$('bClaim').checked?1:0,roll:$('bRoll').checked?1:0,
        feed:$('bFeedAll').checked?0:parseInt($('bFeed').value||0),
        feed_all:$('bFeedAll').checked?1:0,
        tasks:$('bTasks').checked?1:0,fb:$('bFb').checked?1:0,
@@ -97,6 +97,7 @@ export function syncStageUi(){
 // 手动执行区的勾选只管这一次：页面每次加载都回到默认，不让浏览器偷偷恢复
 export function resetManualBass(){
   ['bClaim','bRoll','bDry','bFeedAll','bAuto','bCont','bTasks','bFb'].forEach(id=>{const e=$(id);if(e)e.checked=false;});
+  const only=$('bOnly');if(only)only.checked=true;  // 默认只做勾选的写操作
   const f=$('bFeed');if(f){f.value=0;f.disabled=false;}
   const p=$('bPrize');if(p)p.value='fee';
   syncStageUi();

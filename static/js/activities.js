@@ -165,9 +165,15 @@ export function renderLuck(){
     const summary=(a.last_draws!=null)?`　上次抽 ${a.last_draws} 次，中 ${a.last_wins||0} 次`:'';
     const today=todayLocal();
     const daySum=(a.day===today&&a.day_draws)?html`　<b>本程序今日抽 ${a.day_draws} 次，中 ${a.day_wins||0} 次</b>`:'';
+    // 和消消乐一致：明细默认折叠，避免一长串「谢谢参与」占满页面；点开才看全部。
+    const wins=ps.filter(p=>p.name&&p.name.indexOf('谢谢')<0).length;
+    const detailLabel=ps.length?html`展开明细（最近 ${ps.length} 次${wins?`，中 ${wins} 次`:''}）`:'';
     return html`<div class="mt-14">
       <div class="fbhead"><span>${k} · ${a.phone?mask(a.phone):''}</span><span>剩余次数 <b>${a.surplus!=null?a.surplus:'—'}</b>${daySum}${summary}</span><code>${a.updated||''}</code></div>
-      ${ps.length?html`<div class="tablewrap"><table class="fbtab"><thead><tr><th class="col-time-sm">时间</th><th>奖品</th><th class="col-num num">有效期</th></tr></thead><tbody>${rows}</tbody></table></div>`:''}
+      ${ps.length?html`<details class="act-details">
+        <summary>${detailLabel}</summary>
+        <div class="act-details-body"><div class="tablewrap"><table class="fbtab"><thead><tr><th class="col-time-sm">时间</th><th>奖品</th><th class="col-num num">有效期</th></tr></thead><tbody>${rows}</tbody></table></div></div>
+      </details>`:''}
     </div>`;
   }));
 }
