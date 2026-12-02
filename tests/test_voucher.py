@@ -7,9 +7,22 @@
 import json
 import sys
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
+
+
+def active_coupon(**extra):
+    """一张当前有效的券；日期动态生成，避免写死后随时间过期。"""
+    now = datetime.now()
+    row = {
+        "batchID": "b1", "cardName": "话费券", "cardInfo": "无门槛",
+        "obtainEffTime": (now - timedelta(days=1)).strftime("%Y%m%d%H%M%S"),
+        "obtainExpTime": (now + timedelta(days=1)).strftime("%Y%m%d%H%M%S"),
+        "userObtainNum": "0",
+    }
+    row.update(extra)
+    return row
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -86,9 +99,7 @@ class TestFlow(unittest.TestCase):
         return cfg
 
     def test_dry_run_does_not_receive(self):
-        rows = [{"batchID": "b1", "cardName": "话费券", "cardInfo": "无门槛",
-                 "obtainEffTime": "20261128000000", "obtainExpTime": "20261201235959",
-                 "userObtainNum": "0"}]
+        rows = [active_coupon()]
         with mock.patch.object(V, "open_session"), \
              mock.patch.object(V, "coupon_query", return_value=rows), \
              mock.patch.object(V, "receive") as receive:
@@ -97,9 +108,7 @@ class TestFlow(unittest.TestCase):
         self.assertTrue(any("dry-run" in line for line in lines))
 
     def test_go_claims_and_records(self):
-        rows = [{"batchID": "b1", "cardName": "话费券", "cardInfo": "无门槛",
-                 "obtainEffTime": "20261128000000", "obtainExpTime": "20261201235959",
-                 "userObtainNum": "0"}]
+        rows = [active_coupon()]
         with mock.patch.object(V, "open_session"), \
              mock.patch.object(V, "coupon_query", return_value=rows), \
              mock.patch.object(V, "receive", return_value={"retCode": "000000", "retMsg": "成功"}), \
