@@ -3560,7 +3560,6 @@ class TestAuditFixes11To16(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as td:
             log1 = Path(td) / "mw.log"
-            log2 = Path(td) / "pt.log"
             with mock.patch.object(MW, "run_once", lambda cfg: print("mw_line") or 0), \
                  mock.patch.object(MW, "conf", return_value={}), \
                  mock.patch.object(sys, "argv", ["mail_watch.py", "--once", "--log", str(log1)]), \
