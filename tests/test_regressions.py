@@ -3245,25 +3245,55 @@ class TestDiskImports(unittest.TestCase):
 class TestSwallowDiagnostics(unittest.TestCase):
     """静默捕获要留痕，否则排障只能靠猜。"""
 
+    def setUp(self):
+        from collections import deque
+
+        import common
+
+        self.enterContext(mock.patch.object(common, "SWALLOWED", {}))
+        self.enterContext(mock.patch.object(common, "_SWALLOWED_RECENT", deque(maxlen=50)))
+
     def test_swallow_counts_and_examples(self):
-        import dashboard as D
-        D.SWALLOWED.clear()
-        try:
-            D._swallow("log.persist", ValueError("磁盘满"))
-            D._swallow("log.persist", ValueError("磁盘满"))
-            self.assertEqual(D.SWALLOWED["log.persist"]["count"], 2)
-            self.assertEqual(len(D.SWALLOWED["log.persist"]["examples"]), 1)  # 同样错误不重复记
-            self.assertTrue(D.SWALLOWED["log.persist"]["at"])
-        finally:
-            D.SWALLOWED.clear()
+        import common
+
+        common._swallow("log.persist", ValueError("磁盘满"))
+        common._swallow("log.persist", ValueError("磁盘满"))
+        self.assertEqual(common.SWALLOWED["log.persist"]["count"], 2)
+        self.assertEqual(len(common.SWALLOWED["log.persist"]["examples"]), 1)
+        self.assertTrue(common.SWALLOWED["log.persist"]["at"])
 
     def test_swallow_handles_no_exception(self):
-        import dashboard as D
-        try:
-            msg = D._swallow("webbrowser.open")
-            self.assertIn("webbrowser.open", msg)
-        finally:
-            D.SWALLOWED.clear()
+        import common
+
+        self.assertIn("webbrowser.open", common._swallow("webbrowser.open"))
+
+    def test_state_exposes_only_recent_swallowed_metadata(self):
+        import common
+        import dashboard
+
+        for _ in range(50):
+            common._swallow("har_import.identity", ValueError("phone=13800138000 token=secret"))
+        dashboard._swallow("log.persist", OSError("Authorization: Bearer secret"))
+
+        import tempfile
+        from pathlib import Path
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(dashboard, "BASE", Path(tmp)),
+            mock.patch.object(dashboard, "_sched_state", return_value=[]),
+        ):
+            events = dashboard.build_state()["diagnostics"]["swallowed"]
+        self.assertEqual(len(events), 50)
+        self.assertEqual(events[0]["ctx"], "log.persist")
+        self.assertEqual(events[0]["type"], "OSError")
+        self.assertEqual(events[-1]["ctx"], "har_import.identity")
+        self.assertEqual(events[-1]["type"], "ValueError")
+        for event in events:
+            self.assertEqual(set(event), {"ctx", "type", "at"})
+            self.assertTrue(event["at"])
+        events[0]["ctx"] = "mutated"
+        self.assertEqual(common.swallowed_diagnostics()[0]["ctx"], "log.persist")
 
 
 class TestMailNeedUnion(unittest.TestCase):
@@ -3294,11 +3324,11 @@ class TestNoNewSilentCatch(unittest.TestCase):
 
     项目里有几十处 `except: pass`，都是计划任务探测、可选依赖、窗口回退这类
     确实不该炸的地方，一次性改完风险太大。这里只做一件事：**不许再增加**。
-    需要新的静默捕获时，请先问一句「失败了会丢数据吗」，会丢就调 dashboard._swallow。
+    需要新的静默捕获时，请先问一句「失败了会丢数据吗」，会丢就调 common._swallow。
     修掉一处后，把 BASELINE 调小即可（这一步要人工确认）。
     """
 
-    BASELINE = 28
+    BASELINE = 1
 
     def test_no_new_silent_catch(self):
         import re
@@ -3311,7 +3341,7 @@ class TestNoNewSilentCatch(unittest.TestCase):
                 hits.append(f"{p.name}:{text[:m.start()].count(chr(10)) + 1}")
         self.assertLessEqual(
             len(hits), self.BASELINE,
-            "又多了静默吞异常：%s\n（会丢数据的路径请改用 dashboard._swallow，"
+            "又多了静默吞异常：%s\n（会丢数据的路径请改用 common._swallow，"
             "并去掉这处 pass）" % ", ".join(hits[self.BASELINE:]))
 
 

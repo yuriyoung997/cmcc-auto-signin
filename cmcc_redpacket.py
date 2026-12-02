@@ -45,7 +45,7 @@ from pathlib import Path
 
 import requests
 
-from common import app_base, record_award, setup_utf8, update_json
+from common import _swallow, app_base, record_award, setup_utf8, update_json
 
 setup_utf8()
 
@@ -169,8 +169,8 @@ def tokens_by_channel(path):
                 tok = (json.loads(txt).get("data") or {}).get("token")
                 if tok:
                     add(mini if "code2session" in url else app, tok)
-            except Exception:
-                pass
+            except Exception as exc:
+                _swallow("redpacket.har_response", exc)
         # 2) 请求头（按 referer 分渠道）
         for h in req.get("headers") or []:
             if str(h.get("name", "")).lower() == "authorization":
@@ -202,8 +202,8 @@ def from_har(path):
             eid = (o.get("params") or {}).get("encodeId")
             if o.get("serviceId") in (SID_INFO, SID_OPEN) and eid and eid not in ids:
                 ids.append(str(eid))
-        except Exception:
-            pass
+        except Exception as exc:
+            _swallow("redpacket.har_request", exc)
     return toks, ids
 
 

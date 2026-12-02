@@ -48,7 +48,7 @@ from pathlib import Path
 import requests
 from requests.adapters import HTTPAdapter
 
-from common import (app_base, assert_safe_url, atomic_write_json,
+from common import (_swallow, app_base, assert_safe_url, atomic_write_json,
                     emit_result, load_global_settings, load_json,
                     notify as _common_notify, record_award, setup_utf8)
 
@@ -151,8 +151,9 @@ def load_jwt_cache(cfg: Config) -> tuple[str, float] | None:
             jwt = data.get("jwt")
             if jwt:
                 return jwt, data.get("first_seen") or data.get("saved_at", time.time())
-    except Exception:
-        pass
+    except Exception as exc:
+        if not isinstance(exc, FileNotFoundError):
+            _swallow("sign.jwt_read", exc)
     return None
 
 
@@ -171,12 +172,13 @@ def save_jwt_cache(cfg: Config, jwt: str | None):
             old = json.loads(path.read_text(encoding="utf-8"))
             if old.get("phone") == cfg.phone and old.get("first_seen"):
                 first_seen = old["first_seen"]
-        except Exception:
-            pass
+        except Exception as exc:
+            if not isinstance(exc, FileNotFoundError):
+                _swallow("sign.jwt_first_seen", exc)
         atomic_write_json(path, {"jwt": jwt, "phone": cfg.phone,
                                  "first_seen": first_seen, "saved_at": time.time()})
-    except Exception:
-        pass
+    except Exception as exc:
+        _swallow("sign.jwt_write", exc)
 
 
 def exchange_session(cfg: Config, *, use_jwt_cache=True) -> tuple[requests.Session, str]:
@@ -547,8 +549,8 @@ def run(cfg: Config, dry_run: bool, claim: bool, tasks: bool = False, games: boo
             try:
                 new_data = query_markstatus(s, referer)
                 acc = (new_data.get("userinfo") or {}).get("accumulateTimes", acc)
-            except Exception:
-                pass
+            except Exception as exc:
+                _swallow("sign.mark_status", exc)
             res["today_signed"] = True
             res["sign_days"] = acc
             if status == "HAVE_MARKED":

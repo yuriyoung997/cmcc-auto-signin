@@ -24,7 +24,7 @@ from urllib.parse import urlsplit
 from Crypto.Cipher import AES
 from Crypto.Util.Padding import unpad
 
-from common import (atomic_write_json, app_base, find_har_files, notify,
+from common import (_swallow, atomic_write_json, app_base, find_har_files, notify,
                     seed_platform_stats, stats_key, update_json)
 
 FJ_LUCK_INDEX = "https://wap.fj.10086.cn/bass-preferentialAreaServer/luck/index"
@@ -80,8 +80,8 @@ def _voucher_sample(req, path):
         elif "/cust/couponQry/" in path:
             payload = json.loads(_voucher_decode(body["inParam"]))
             phone = payload.get("loginNo") or None
-    except (KeyError, ValueError, TypeError, IndexError):
-        pass
+    except (KeyError, ValueError, TypeError, IndexError) as exc:
+        _swallow("har_import.identity", exc)
     return uid, phone
 
 
