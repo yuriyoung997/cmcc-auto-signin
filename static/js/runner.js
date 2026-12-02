@@ -126,8 +126,8 @@ const xxlAfter=()=>{
   const tick=async()=>{
     n++;
     try{
-      const s=await(await fetch('/api/logs')).json();
-      if(!s.running){hooks.pullState(true);return;}
+      await hooks.pullState(true);
+      if(!(store.state&&store.state.task&&store.state.task.running))return;
     }catch(_){}
     if(n<150)setTimeout(tick,2000);   // 最多等 5 分钟
   };
