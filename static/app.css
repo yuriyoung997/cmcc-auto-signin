@@ -363,7 +363,7 @@ details.guide ol,details.guide ul{margin:var(--sp-2) 0 2px 1.25rem}
 .col-next{width:8rem}
 .col-last{width:10.5rem}
 .col-ops{width:14.5rem}
-.col-act{width:5rem}
+.col-act{width:9rem;white-space:nowrap}
 .col-num{width:6rem}
 .col-plat{width:8rem}
 .col-phone{width:9.5rem}
