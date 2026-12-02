@@ -487,10 +487,6 @@ class TestHumanFacing(unittest.TestCase):
         self.assertIn("数据截至", self.html)
         self.assertIn("s.last_run", self.html)
 
-    def test_token_age_shown_and_warned(self):
-        self.assertIn("function tokenAge", self.html)
-        self.assertIn("接近约 30 分钟的寿命上限", self.html)
-
     def test_mobile_tables_scroll_in_own_container(self):
         self.assertIn(".tablewrap{overflow-x:auto", self.html)
         self.assertIn(".sidebar nav{display:flex;padding:8px;overflow-x:auto", self.html)

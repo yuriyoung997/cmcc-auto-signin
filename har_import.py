@@ -17,7 +17,7 @@ import re
 import stat
 import sys
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -119,23 +119,6 @@ def _phone_from_user_check(uc):
     except Exception:
         return ""
     return p if PHONE_RE.fullmatch(p) else ""
-
-
-def _issued_local(ts: str) -> str:
-    """HAR 的 startedDateTime（UTC）→ 本地时间 ISO 字符串。
-
-    HAR 里的时间形如 2026-11-20T04:09:25.123456Z，是 UTC。
-    签发时刻是算票据寿命的起点，必须换算到本地时间，否则会差 8 小时。
-    """
-    if not ts:
-        return ""
-    try:
-        t = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
-        if t.tzinfo is None:
-            t = t.replace(tzinfo=timezone.utc)
-        return t.astimezone(timezone(timedelta(hours=8))).replace(tzinfo=None).isoformat(timespec="seconds")
-    except Exception:
-        return ""
 
 
 def parse_har_text(text):
@@ -393,13 +376,6 @@ def _import_national(parsed, report):
             report.append(f"✗ 全国 {path.stem}：实测登录或保存失败（{reason}），保留原配置")
             continue
         report.append(f"✓ 全国 {path.stem}：实测登录成功，已更新配置")
-        issued = _issued_local(entry.get("ts"))
-        if old.get("app_token") != candidate["app_token"]:
-            try:
-                import probe_token_life as PT
-                PT.mark_issued(issued or None, phone=phone)
-            except Exception:
-                report.append(f"✗ 全国 {path.stem}：新票已导入，寿命探测记录更新失败")
         _mark_verified(path.stem, "token_qwhd", report)
 
 
