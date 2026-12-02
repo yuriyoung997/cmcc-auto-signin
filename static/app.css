@@ -496,11 +496,9 @@ table.fbtab{width:100%;border-collapse:collapse;font-size:var(--fs-13);table-lay
 .inp-lg{width:min(21rem,100%);min-width:0}
 .muted{font-size:var(--fs-13);color:var(--sub)}
 .ml-auto{margin-left:auto}
-.flex-1{flex:1;min-width:0}
 .mt-10{margin-top:var(--sp-3)}
 .mt-12{margin-top:var(--sp-3)}
 .mt-14{margin-top:var(--sp-4)}
-.mb-14{margin-bottom:var(--sp-4)}
 .dirty-pill{
   display:none;font-size:var(--fs-12);padding:2px var(--sp-2);border-radius:99px;
   background:var(--warn-soft);color:var(--warn);border:1px solid var(--warn-bd);font-weight:var(--fw-normal);
@@ -521,7 +519,6 @@ select.inp{cursor:pointer}
 .prog{display:none;height:.375rem;background:var(--line);border-radius:99px;overflow:hidden;margin:var(--sp-3) 0 var(--sp-1)}
 .prog.on{display:block}
 .prog-fill{height:100%;width:0;background:var(--acc);transition:width .12s linear}
-.grid2{display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-4)}
 
 /* ===== 弹层：账号编辑 / 计划任务日志 / 自定义确认框 ===== */
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.64);backdrop-filter:blur(4px);display:none;align-items:center;justify-content:center;padding:var(--sp-6);z-index:100}
@@ -624,7 +621,6 @@ select.inp{cursor:pointer}
   .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
   .phead .ops{width:100%}
   .scrollhint{display:block}
-  .grid2{grid-template-columns:1fr}
   .kpis{grid-template-columns:1fr}
   .toast{top:auto;bottom:1rem;right:.875rem;left:.875rem;max-width:none}
 }

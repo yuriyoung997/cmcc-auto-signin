@@ -21,7 +21,6 @@ export function capArm(r){
   CAP.armed=true;
   if(CAP.seenActivity&&!store.lastRunning)capEnd();
 }
-export function capDrop(){CAP=null;}
 export function capPush(line){
   if(!CAP)return;
   const s=String(line).replace(/\s+$/,'');

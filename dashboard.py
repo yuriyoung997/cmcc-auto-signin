@@ -683,13 +683,6 @@ def safe_project_path(p):
     return f if f.is_file() else None
 
 
-def find_account(pred):
-    for a in scan_accounts():
-        if pred(a):
-            return a
-    return None
-
-
 def _find_account(accts, plat: str, key):
     return next((x for x in accts if x["plat"] == plat and x["key"] == key), None)
 

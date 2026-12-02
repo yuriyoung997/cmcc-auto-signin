@@ -6,7 +6,6 @@ import { getCap, capPush, capEnd } from './runner.js';
 // ---------------- 日志过滤 / 复制 / 迷你抽屉 ----------------
 const getCons=()=>$('console');
 let LOG_ITEMS=[], _logLevel='all', _drawerOpen=false;
-export function getLogItems(){return LOG_ITEMS;}
 
 export function makeLogNode(l){
   const d=document.createElement('div');
