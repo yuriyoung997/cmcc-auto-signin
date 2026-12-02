@@ -516,7 +516,8 @@ class TaskRunner:
             try:
                 r = json.loads(raw)
                 rows.append({"t": str(r["t"]), "line": str(r["line"])})
-            except Exception:
+            except Exception as e:
+                _swallow("log.replay", e)
                 continue
         with self._log_lock:
             for r in rows:
@@ -618,8 +619,8 @@ class TaskRunner:
             try:
                 append_run(label, time.time() - t0, rc == 0 and succeeded == ran,
                            (succeeded, ran) if ran > 1 else None)
-            except Exception:
-                pass
+            except Exception as e:
+                _swallow("run.append", e)
             self.running = False
             self.push(f"■ 完成（退出码 {rc}，耗时 {time.time()-t0:.1f}s）\n")
             self.label = ""
@@ -644,8 +645,8 @@ class TaskRunner:
         except Exception:
             try:
                 proc.kill()
-            except Exception:
-                pass
+            except Exception as e:
+                _swallow("proc.kill", e)
         return True
 
 
@@ -848,8 +849,8 @@ def _log_update(msg: str):
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8") as f:
             f.write(datetime.now().strftime("%Y-%m-%d %H:%M:%S") + "  " + str(msg) + "\n")
-    except Exception:
-        pass       # 日志失败绝不影响检测本身
+    except Exception as e:
+        _swallow("update_check.log", e)       # 日志失败绝不影响检测本身
 
 
 def check_update(timeout: float = 4.0) -> dict:
@@ -1963,8 +1964,8 @@ def _list_seckill_sessions() -> list:
                     # 会抛 AttributeError 并被下面吞掉，剩余分钟就永远是 null
                     left_min = round((datetime.fromisoformat(exp)
                                       - datetime.now()).total_seconds() / 60)
-                except Exception:
-                    pass
+                except Exception as e:
+                    _swallow("token.expires_at", e)
             out.append({
                 "file": f.name,
                 "phone": o.get("phone") or "",
@@ -2220,7 +2221,8 @@ def make_server():
     for port in range(PORT, PORT + 11):
         try:
             return ConsoleServer(("127.0.0.1", port), Handler), ""
-        except OSError:
+        except OSError as e:
+            _swallow("server.bind", e)
             continue
     return None, f"端口 {PORT}~{PORT + 10} 均被占用，请关闭占用程序后重试。"
 
@@ -2232,8 +2234,8 @@ def alert(msg: str):
         try:
             import ctypes
             ctypes.windll.user32.MessageBoxW(0, msg, "签到控制台", 0x10)
-        except Exception:
-            pass
+        except Exception as e:
+            _swallow("alert.messagebox", e)
 
 
 def main() -> int:
@@ -2253,8 +2255,8 @@ def main() -> int:
     print(f"签到控制台已启动：{url}\n关闭本窗口即退出。")
     try:
         webbrowser.open(url)
-    except Exception:
-        pass
+    except Exception as e:
+        _swallow("webbrowser.open", e)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

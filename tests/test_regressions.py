@@ -3298,7 +3298,7 @@ class TestNoNewSilentCatch(unittest.TestCase):
     修掉一处后，把 BASELINE 调小即可（这一步要人工确认）。
     """
 
-    BASELINE = 42
+    BASELINE = 28
 
     def test_no_new_silent_catch(self):
         import re
