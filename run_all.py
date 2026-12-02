@@ -29,7 +29,7 @@ from pathlib import Path
 
 from common import (RotatingLog, Tee, app_base, atomic_write_json, child_cmd, file_lock,
                     collect_notify_settings, load_awards,
-                    load_json, load_policy, notify, notify_once, parse_result,  # noqa: F401  测试用 mock.patch.object 按字符串引用 run_all.notify，须保留
+                    load_json, load_policy, notify, notify_credentials, notify_once, parse_result,  # noqa: F401  测试用 mock.patch.object 按字符串引用 run_all.notify，须保留
                     stats_key, update_json)   # 导入即固定 UTF-8 输出
 
 BASE = app_base()
@@ -42,13 +42,52 @@ def _gui_path(name: str) -> Path:
 # 这一轮里「凭证过期」的账号。它们不是真的执行失败，只是票过期了，
 # 汇总成一条通知就行；每小时一轮的每日奖励任务不该一小时骂一次。
 TOKEN_DEAD_ACCOUNTS = []
+_CREDENTIAL_OBSERVATIONS = {}
+_CREDENTIAL_SKIPS = {}
 _TOKEN_DEAD_LOCK = threading.Lock()
 
 
-def note_token_dead(name: str):
+def note_token_dead(name: str, key=None):
     with _TOKEN_DEAD_LOCK:
         if name and name not in TOKEN_DEAD_ACCOUNTS:
             TOKEN_DEAD_ACCOUNTS.append(name)
+        if key is not None:
+            _CREDENTIAL_OBSERVATIONS[key] = name
+
+
+def _credential_key(script: Path, conf: Path) -> str:
+    if script.name == "cmcc_doumi.py":
+        platform, kind = "doumi", "app_token"
+    elif conf.parent in (PLATFORMS["bass"]["dir"], BASE / "configs_fj"):
+        platform, kind = "bass", "bearer_token"
+    else:
+        platform, kind = "qwhd", "app_token"
+    if script.name == "cmcc_voucher.py":
+        kind = "voucher_uid"
+    return f"credential:{platform}:{kind}:{conf.resolve()}"
+
+
+# Legacy activity scripts print these lines after an authenticated request succeeds.
+_CREDENTIAL_SUCCESS = {
+    "cmcc_sign.py": r"活动会话建立成功",
+    "cmcc_wed.py": r"活动会话建立成功",
+    "cmcc_seckill.py": r"活动会话建立成功",
+    "cmcc_luck.py": r"(?m)^  账号 .*   剩余次数 ",
+    "cmcc_xunbao.py": r"(?m)^  进度：第 ",
+    "cmcc_xiaoxiaole.py": r"(?m)^  当前真实关卡:",
+    "cmcc_voucher.py": r"(?m)^券池 [0-9]+ 张",
+}
+
+
+def _credential_recovered(script: Path, output: str) -> bool:
+    result = parse_result(output) or {}
+    if script.name == "cmcc_fj.py":
+        return (result.get("token") == "ok"
+                and (result.get("fodder") is not None or "sign_cycle" in result))
+    if script.name in ("cmcc_sign.py", "cmcc_doumi.py") and result.get("token") == "ok":
+        return True
+    signal = _CREDENTIAL_SUCCESS.get(script.name)
+    return bool(signal and re.search(signal, output))
 
 
 # 标记「凭证过期」必须收紧：common.TOKEN_DEAD 里「未登录」「过期」这类宽泛词
@@ -364,8 +403,11 @@ def run_script(script: Path, conf: Path, args: list, timeout: int,
     cmd = child_cmd(script, *config_args, *args)
     name = name or label_of(conf, "phone")
     head = f"--- [{idx}/{total}] {name}  ({conf.name}) ---" if idx else ""
+    credential_key = _credential_key(script, conf)
     if known_dead(conf):
         note_token_dead(name)
+        with _TOKEN_DEAD_LOCK:
+            _CREDENTIAL_SKIPS[str(conf.resolve())] = name
         text = f"{name}：凭证已过期，今天不再重试（重新导入抓包后自动恢复）"
         return name, False, 0.0, (head + "\n" + text) if head else text
     mtime0 = _conf_mtime(conf)
@@ -390,9 +432,16 @@ def run_script(script: Path, conf: Path, args: list, timeout: int,
         dead = credential_dead(out) or credential_dead(err)
         # 豆米只认 app_token（几小时寿命），签到靠 jwt 续期照常可用；豆米的
         # 「app_token 失效」不能把整个号标成死号，也不能清掉别的脚本留下的标记。
+        if dead:
+            if script.name == "cmcc_doumi.py":
+                with _TOKEN_DEAD_LOCK:
+                    _CREDENTIAL_OBSERVATIONS[credential_key] = name
+            else:
+                note_token_dead(name, credential_key)
+        elif "--dry-run" not in args and _credential_recovered(script, out + "\n" + err):
+            with _TOKEN_DEAD_LOCK:
+                _CREDENTIAL_OBSERVATIONS[credential_key] = None
         if script.name != "cmcc_doumi.py":
-            if dead:
-                note_token_dead(name)
             _set_dead(conf, mtime0, dead)
         if head:
             buf.append(head)
@@ -704,7 +753,8 @@ def run_xunbao(dry_run: bool, tasks: bool = False,
             import cmcc_xunbao as XB
             assist = XB.mutual_assist(dry_run=dry_run)
             for tag in assist["expired"]:
-                note_token_dead(label_of(PLATFORMS["bass"]["dir"] / f"{tag}.json", "phone"))
+                conf = PLATFORMS["bass"]["dir"] / f"{tag}.json"
+                note_token_dead(label_of(conf, "phone"), _credential_key(script, conf))
         except Exception as e:
             print(f"  [xunbao] 互助力异常：{e}")
     results = []
@@ -819,6 +869,8 @@ def main():
     os.environ["CMCC_NOTIFY_BATCH"] = "1"
     with _TOKEN_DEAD_LOCK:
         TOKEN_DEAD_ACCOUNTS.clear()
+        _CREDENTIAL_OBSERVATIONS.clear()
+        _CREDENTIAL_SKIPS.clear()
 
     # 额外参数按平台分发：--extra 是给 BASS 的，qwhd 的由模式开关自己决定。
     # 早先两个平台共用一个 extra 字符串、却只透传给 bass，导致 --keepalive
@@ -1016,17 +1068,17 @@ def main():
         except Exception as e:
             print(f"  [战报] 生成失败：{e}")
 
+    if not args.dry_run:
+        expired = {key: name for key, name in _CREDENTIAL_OBSERVATIONS.items()
+                   if name is not None}
+        recovered = [key for key, name in _CREDENTIAL_OBSERVATIONS.items() if name is None]
+        credential_channels = ch if not done and not args.no_notify else {}
+        notify_credentials(expired, recovered, _CREDENTIAL_SKIPS,
+                           token_dead_notice, credential_channels)
+
     # 失败才推送，避免每天正常签到都打扰；同类事当天只推一条
     if not args.no_notify and (good != len(results) or TOKEN_DEAD_ACCOUNTS):
 
-        if TOKEN_DEAD_ACCOUNTS and not done:
-            # 票过期且今天啥也没干成 → 提醒重抓。
-            # 今天已经做完（有到账/有成功执行）就不再打扰：用户明确说过
-            # 「做完了当天 token 过期也别发通知」。
-            title, detail = token_dead_notice(TOKEN_DEAD_ACCOUNTS)
-            notify_once("token_dead", title, detail, ch["bark_url"],
-                        ch["serverchan_sendkey"], hours=12,
-                        pushplus_token=ch["pushplus_token"])
         bad = [f"{k}:{n}" for k, n, ok, _ in results if not ok and n not in TOKEN_DEAD_ACCOUNTS]
         if bad:
             notify_once("run_failed", "中国移动签到失败",

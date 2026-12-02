@@ -887,8 +887,7 @@ def notify_once(key, title, detail, bark_url="", serverchan_sendkey="",
     """同一类事 hours 小时内只推一次。
 
     每日奖励是每小时跑一轮，凭证过期时一小时失败一次；每轮都推的话
-    一天能收到十几条一模一样的「失败」，等于没通知。按 key 去重，
-    票过期一天提醒一次就够，重抓之后自然会好。
+    一天能收到十几条一模一样的「失败」，等于没通知。按 key 去重。
     """
     now = datetime.now()
     with _NOTIFY_ONCE_LOCK, file_lock(NOTIFY_STATE_FILE):
@@ -912,6 +911,43 @@ def notify_once(key, title, detail, bark_url="", serverchan_sendkey="",
         except Exception as e:
             print(f"  [通知] 去重状态写入失败（{key}）：{e}")
         return True
+
+
+def notify_credentials(expired, recovered, skipped, make_notice, channels):
+    """Atomically clear recovered credentials and record successful batch deliveries."""
+    if not expired and not recovered and not skipped:
+        return
+    with _NOTIFY_ONCE_LOCK, file_lock(NOTIFY_STATE_FILE):
+        state = load_json(NOTIFY_STATE_FILE, {})
+        if not isinstance(state, dict):
+            state = {}
+        changed = False
+        for key in recovered:
+            if key in state:
+                del state[key]
+                changed = True
+        # Keep outstanding observations so a known-dead skip can retry delivery
+        # without probing the service or guessing which credential failed.
+        for key in expired:
+            if key not in state:
+                state[key] = False
+                changed = True
+        pending = {key: label for key, label in expired.items() if state[key] is False}
+        for key, sent in state.items():
+            if sent is False and key.startswith("credential:"):
+                path = key.split(":", 3)[-1]
+                if path in skipped:
+                    pending.setdefault(key, skipped[path])
+        if pending and any(channels.values()):
+            title, detail = make_notice(list(dict.fromkeys(pending.values())))
+            if notify(title, detail, **channels, credential_batch=True):
+                state.update(dict.fromkeys(pending, True))
+                changed = True
+        if changed:
+            try:
+                atomic_write_json(NOTIFY_STATE_FILE, state)
+            except Exception as e:
+                print(f"  [通知] 凭证去重状态写入失败：{e}")
 
 
 def collect_notify_settings(*cfgs) -> dict:
@@ -946,13 +982,15 @@ def collect_notify_settings(*cfgs) -> dict:
 
 # ---------------------------------------------------------------- 通知
 
-def notify(title, detail, bark_url="", serverchan_sendkey="", pushplus_token=""):
+def notify(title, detail, bark_url="", serverchan_sendkey="", pushplus_token="",
+           *, credential_batch=False):
     """推送到 Bark / Server酱 / PushPlus。失败只告警，绝不影响主流程。
 
     批量运行（run_all）会设 CMCC_NOTIFY_BATCH=1：此时子脚本遇到「凭证过期」
     不各自推送，由 run_all 收齐账号后合并成一条，避免两三个号各发一条。
     """
-    if os.environ.get("CMCC_NOTIFY_BATCH") and is_token_dead(f"{title}\n{detail}"):
+    if (not credential_batch and os.environ.get("CMCC_NOTIFY_BATCH")
+            and is_token_dead(f"{title}\n{detail}")):
         return False
 
     gs = load_global_settings()

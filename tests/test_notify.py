@@ -158,6 +158,107 @@ class TestRunAllTokenNotice(unittest.TestCase):
         self.assertIn("导出 HAR", detail)      # 要能照着做，不能只说「失败了」
 
 
+class TestCredentialBatchDelivery(unittest.TestCase):
+    def setUp(self):
+        import run_all
+        self.runner = run_all
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.config_dir = self.root / "configs"
+        self.config_dir.mkdir()
+        self.accounts = {name: self.config_dir / f"{name}.json" for name in ("A", "B")}
+        for conf in self.accounts.values():
+            conf.write_text("{}", encoding="utf-8")
+        self.state = self.root / "notify_state.json"
+        self.channels = {"bark_url": "synthetic", "serverchan_sendkey": "", "pushplus_token": ""}
+        self.send = mock.Mock(return_value=True)
+        for patcher in (mock.patch.object(C, "NOTIFY_STATE_FILE", self.state),
+                        mock.patch.object(C, "notify", self.send),
+                        mock.patch.dict(os.environ)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def run_round(self, outcomes, *args, configured=True, done=False):
+        runner = self.runner
+        script = Path("cmcc_sign.py")
+
+        def run_platform(*_args, **_kwargs):
+            results = []
+            for name, outcome in outcomes.items():
+                conf = self.accounts[name]
+                payload = '{"token": "ok"}' if outcome == "ok" else '{"token": "expired"}'
+                child = mock.Mock(stdout="@@RESULT " + payload, stderr="",
+                                  returncode=int(outcome != "ok"))
+                with mock.patch.object(runner, "known_dead", return_value=outcome == "skip"), \
+                     mock.patch.object(runner.subprocess, "run", return_value=child):
+                    result = runner.run_script(script, conf, list(args), 1, name)
+                results.append(("qwhd", *result[:3]))
+            return results
+
+        channels = self.channels if configured else dict.fromkeys(self.channels, "")
+        platforms = {"qwhd": {**runner.PLATFORMS["qwhd"], "dir": self.config_dir},
+                     "bass": runner.PLATFORMS["bass"]}
+        with mock.patch("sys.argv", ["run_all.py", "--platform", "qwhd", *args]), \
+             mock.patch.object(runner, "PLATFORMS", platforms), \
+             mock.patch.object(runner, "load_policy", return_value={}), \
+             mock.patch.object(runner, "run_platform", side_effect=run_platform), \
+             mock.patch.object(runner, "_set_dead"), \
+             mock.patch.object(runner, "mark_mail_needed"), \
+             mock.patch.object(runner, "mark_today_done"), \
+             mock.patch.object(runner, "today_finished", return_value=done), \
+             mock.patch.object(runner, "collect_notify_settings", return_value=channels):
+            runner.main()
+
+    def test_staggered_failures_and_cross_day_deduplication(self):
+        self.run_round({"A": "expired"})
+        self.run_round({"A": "skip", "B": "expired"})
+        self.run_round({"A": "expired", "B": "expired"})
+        self.assertEqual([call.args[1].splitlines()[1].strip()
+                          for call in self.send.call_args_list], ["A", "B"])
+
+    def test_batch_failure_retries_even_when_probe_skipped(self):
+        self.send.side_effect = [False, True]
+        self.run_round({"A": "expired", "B": "expired"})
+        self.assertTrue(all(value is False for value in C.load_json(self.state, {}).values()))
+        self.run_round({"A": "skip", "B": "skip"})
+        self.run_round({"A": "skip", "B": "skip"})
+        self.assertEqual(self.send.call_count, 2)
+        for call in self.send.call_args_list:
+            self.assertIn("A、B", call.args[1])
+
+    def test_recovery_rearms_only_that_credential_even_without_notifications(self):
+        self.run_round({"A": "expired", "B": "expired"})
+        self.run_round({"A": "ok"}, "--no-notify")
+        self.run_round({"A": "expired", "B": "expired"})
+        self.assertEqual(self.send.call_count, 2)
+        self.assertEqual(self.send.call_args.args[1].splitlines()[1].strip(), "A")
+
+    def test_empty_dry_run_disabled_and_unconfigured_are_silent(self):
+        self.run_round({})
+        self.run_round({"A": "expired"}, "--dry-run")
+        self.assertFalse(self.state.exists())
+        self.run_round({"A": "expired"}, "--no-notify")
+        self.run_round({"A": "skip"}, configured=False)
+        self.send.assert_not_called()
+
+    def test_platform_and_credential_type_have_independent_state(self):
+        conf = self.accounts["A"]
+        keys = [self.runner._credential_key(Path(script), conf)
+                for script in ("cmcc_sign.py", "cmcc_doumi.py", "cmcc_voucher.py")]
+        for key in keys:
+            C.notify_credentials({key: "A"}, [], {}, self.runner.token_dead_notice, self.channels)
+        self.assertEqual(C.load_json(self.state, {}), dict.fromkeys(keys, True))
+        self.assertEqual(self.send.call_count, 3)
+
+    def test_finished_day_suppresses_credential_alert(self):
+        self.run_round({"A": "expired"}, done=True)
+        self.assertFalse(any(call.kwargs.get("credential_batch")
+                             for call in self.send.call_args_list))
+        self.run_round({"A": "skip"})
+        self.assertTrue(self.send.call_args.kwargs["credential_batch"])
+
+
 class TestRunAllDetectsTokenDead(unittest.TestCase):
     """run_all 要能从子脚本输出里认出「票过期」，才能合并成一条通知。"""
 
@@ -370,9 +471,6 @@ class TestNotifyDecisionStatic(unittest.TestCase):
     def setUp(self):
         import run_all
         self.src = (Path(run_all.__file__).resolve()).read_text(encoding="utf-8")
-
-    def test_token_dead_suppressed_when_done(self):
-        self.assertIn("TOKEN_DEAD_ACCOUNTS and not done", self.src)
 
     def test_daily_report_sent_when_done(self):
         self.assertIn("if not args.no_notify and done:", self.src)
