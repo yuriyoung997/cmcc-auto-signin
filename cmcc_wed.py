@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""中国移动「周三充值日」拼图任务、抽奖与领券。
+"""中国移动「周三充值日」签到打卡。
 
-链路：hlwyxhdhub 活动会话 → queryPictureActInfo/taskList → finishTask
-→ drawPicture → receiveNew。邀请助力、真实充值和需要人工浏览的任务不代做。
+链路：hlwyxhdhub 活动会话 → querySignActInfo（签到态/任务列表）
+→ signFinishTask({"taskId":"llym"}) 完成「浏览签到活动页面」即当日签到。
+邀请助力、真实充值不代做；秒杀抽奖因 constId 由前端现场生成、来源未确认，暂不自动化。
 
 用法：
   python cmcc_wed.py --config configs/1234.json --dry-run
@@ -38,11 +39,13 @@ TIER_NAMES = {"dp1": "95折话费券", "dp2": "9折话费券", "dp3": "8折话�
 PUZZLE_RECEIVE = {1: "r6", 2: "r5", 3: "r4"}
 RECEIVE_LABELS = {"r6": "95折话费券", "r5": "9折话费券", "r4": "8折话费券"}
 
-# 不伪造真实行为；其余查询/浏览类任务先直接上报，失败如实报告。
+# 真实抓包证实：「浏览签到活动页面」(llym) 上报成功即当日签到，可自动化。
+SIGN_TASK_ID = "llym"
+
+# 不伪造真实行为；涉及消费/拉人的任务不代做。
 MANUAL_SKIP = {
     "yqyh": "需真实用户邀请助力",
     "czhf": "需真实充值，涉及消费，不自动化",
-    "llym": "需在 App 内参与签到并浏览",
     "dlhd": "进页自动完成",
 }
 
@@ -197,40 +200,56 @@ def receive_ready(s: requests.Session, referer: str,
         time.sleep(random.uniform(1, 2))
 
 
+def is_signed(state: dict) -> bool:
+    """抓包里 isTodaySign 是数字 0/1，兼容字符串形式。"""
+    return str(state.get("isTodaySign")) in ("1", "True", "true")
+
+
+def do_sign(s, referer: str, lines: list[str]) -> None:
+    """上报「浏览签到活动页面」完成当日签到；偶发 160030 重试。"""
+    for attempt in range(1, 4):
+        try:
+            wed_api(s, referer, "signFinishTask", {"taskId": SIGN_TASK_ID})
+            lines.append(f"[签到] 打卡成功（第 {attempt} 次）")
+            return
+        except Exception as e:
+            msg = str(e)
+            if "160030" in msg and attempt < 3:
+                lines.append(f"[签到] 网络异常，重试 {attempt}/3")
+                time.sleep(random.uniform(1.0, 2.0))
+                continue
+            lines.append(f"[签到] 失败：{msg}")
+            return
+
+
 def run(cfg: Config, dry_run: bool, do_tasks: bool = True,
         do_draw: bool = True, do_claim: bool = True,
         max_draws: int = 30) -> list[str]:
     # ActConfig 只替换活动入口，账号凭证仍来自原配置。
     s, referer = exchange_session(ActConfig(cfg, WED_ACT_URL))
-    wed_api(s, referer, "queryActivityInfo")
-    state = wed_api(s, referer, "queryPictureActInfo")
-    tasks = wed_api(s, referer, "taskList")
+    wed_api(s, referer, "queryActivityInfo")          # 进页登记
+    state = wed_api(s, referer, "querySignActInfo")   # 签到态 + 任务列表
+    tasks = state.get("taskList") or []
     if isinstance(tasks, dict):
         tasks = tasks.get("taskList") or tasks.get("tasks") or []
 
-    active = int(state.get("activeIndex") or 1)
-    tier = TIER_NAMES.get(f"dp{active}", f"dp{active}")
-    lines = [f"剩余抽奖次数：{state.get('drawTimes')}，当前拼图：{tier}"]
-    lines += puzzle_lines(state)
+    signed = is_signed(state)
+    times = state.get("signTimes")
+    last = state.get("lastSignDay")
+    lines = [f"签到状态：{'今日已签' if signed else '今日未签'}"
+             + (f"（连签 {times} 天，上次 {last}）" if times else "")]
     lines += task_lines(tasks)
 
-    if not dry_run:
-        if do_tasks:
-            finish_tasks(s, referer, tasks, lines)
-        if do_draw:
-            draw_all(s, referer, lines, max_draws=max_draws)
-
-    final = wed_api(s, referer, "queryPictureActInfo")
-    lines.append(f"终态：剩余 {final.get('drawTimes')} 次")
-    lines += puzzle_lines(final)
-    completed = [idx for idx, pieces in (final.get("pictureList") or {}).items()
-                 if puzzle_complete(pieces or {})]
-    if completed and dry_run:
-        lines.append("[领取] 已有拼图集齐；正式运行可自动领取")
-    elif completed and do_claim:
-        receive_ready(s, referer, final, lines)
+    if signed:
+        lines.append("[签到] 今日已签，跳过")
+    elif dry_run:
+        lines.append("[签到] [dry-run] 未上报打卡")
+    else:
+        do_sign(s, referer, lines)
+        final = wed_api(s, referer, "querySignActInfo")  # 回读确认
+        lines.append(f"终态：{'今日已签' if is_signed(final) else '今日未签'}")
     if dry_run:
-        lines.append("[dry-run] 未上报任务、未抽奖、未领券")
+        lines.append("[dry-run] 未上报签到、未做任务")
     return lines
 
 
