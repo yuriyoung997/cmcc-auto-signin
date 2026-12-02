@@ -2037,7 +2037,7 @@ class TestExtendedActivitiesWiring(unittest.TestCase):
         self.assertIn('id="gmFile"', html)
         self.assertIn("MobileMorning", html)  # 拓展活动已并进晨间一站式任务
         src = (ROOT / "dashboard.py").read_text(encoding="utf-8")
-        self.assertIn('act == "games_run"', src)
+        self.assertIn('"games_run": _act_games_run', src)
         self.assertIn("MobileMorning", src)
 
     def test_morning_bat_is_crlf_and_ascii_comments(self):
