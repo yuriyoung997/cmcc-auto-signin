@@ -48,7 +48,7 @@ except ImportError:
     print("缺少 pycryptodome，请先运行：python -m pip install pycryptodome", file=sys.stderr)
     sys.exit(1)
 
-from common import (app_base, atomic_write_json, file_lock, known_dead, load_json,
+from common import (_swallow, app_base, atomic_write_json, file_lock, known_dead, load_json,
                     record_award, setup_utf8)
 
 setup_utf8()
@@ -262,8 +262,8 @@ def do_coin_tasks(s: requests.Session) -> dict:
             if url:
                 try:
                     s.get(url, timeout=20, allow_redirects=True)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    _swallow("xiaoxiaole.task_browse", exc)
         r = post(s, "doTask", {"id": tid})
         ok = str(r.get("code")) == "0000"
         print(f"  {'✓' if ok else '✗'} {name}  +{t.get('gainGold') or 0} 金币"

@@ -35,10 +35,10 @@ from pathlib import Path
 import urllib.request
 from urllib.parse import urlparse, parse_qs
 
-from common import (PLAT_STATS_FIELDS, VERSION, assert_safe_url, atomic_write_json,
+from common import (PLAT_STATS_FIELDS, VERSION, _swallow, assert_safe_url, atomic_write_json,
                     child_cmd, known_dead, load_global_settings, load_policy, parse_result,
                     pushplus_token_ok, save_global_settings, save_policy,
-                    seed_platform_stats, stats_key, update_json)
+                    seed_platform_stats, stats_key, swallowed_diagnostics, update_json)
 
 # PyInstaller 冻结后 __file__ 指向临时解压目录，BASE 改用 exe 所在目录（项目根）
 if getattr(sys, "frozen", False):
@@ -58,28 +58,6 @@ IS_WIN = os.name == "nt"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if IS_WIN else 0
 
 TODAY = lambda: datetime.now().strftime("%Y-%m-%d")
-
-# ---- 被吞掉的异常要留痕 ------------------------------------------------
-# 全项目有几十处 `except Exception: pass`。它们本身是必要的（计划任务探测、
-# 可选依赖、窗口回退…），但**无声无息**是问题：昨天就是靠用户追问才发现
-# 「今天的任务已全部完成」把邮箱监听蒙了一整天。
-# 这里不要求每处都写日志，只要求在会丢数据的路径上记一笔，并在 /api/state
-# 的 diagnostics 里暴露计数，出问题时能一眼看出「是这里吞的」。
-SWALLOWED = {}
-_SWALLOW_LOCK = threading.Lock()
-
-
-def _swallow(ctx: str, exc: BaseException = None, keep_examples: int = 3) -> str:
-    """记录一次被吞掉的异常，返回一句话方便拼进日志。"""
-    msg = f"{type(exc).__name__}: {exc}" if exc is not None else "unknown"
-    with _SWALLOW_LOCK:
-        slot = SWALLOWED.setdefault(ctx, {"count": 0, "at": "", "examples": []})
-        slot["count"] += 1
-        slot["at"] = datetime.now().strftime("%m-%d %H:%M:%S")
-        if len(slot["examples"]) < keep_examples and msg not in slot["examples"]:
-            slot["examples"].append(msg)
-    return f"[{ctx}] {msg}"
-
 
 # 冻结成 exe 后任务脚本交给系统 Python 跑。缺 Python / 缺 requests 时，
 # 早先只在日志里吐「[WinError 2] 系统找不到指定的文件」，用户看不懂也没法自救，
@@ -1359,8 +1337,8 @@ def _act_account_delete(body, accts):
         def _drop_dead(d):
             d.pop(f"{f.parent.name}/{f.name}", None)
         update_json(_data_dir() / "dead_tokens.json", _drop_dead, default={})
-    except Exception:
-        pass
+    except Exception as exc:
+        _swallow("account_delete.dead_tokens", exc)
 
     # 3) stats：平台前缀 + 无前缀两种都清
     try:
@@ -1369,16 +1347,16 @@ def _act_account_delete(body, accts):
                       stats_key("BASS", key), key):
                 d.pop(k, None)
         update_json(_data_dir() / "stats.json", _drop_stats, default={})
-    except Exception:
-        pass
+    except Exception as exc:
+        _swallow("account_delete.stats", exc)
 
     # 4) 秒杀会话（按尾号命名）
     try:
         sess = _data_dir() / f"seckill_session_{key}.json"
         if sess.is_file():
             sess.unlink()
-    except Exception:
-        pass
+    except Exception as exc:
+        _swallow("account_delete.seckill_session", exc)
 
     # 5) 全国签到专属的旁路状态：jwt 缓存 / 「需要新 HAR」名单。
     #    福建（BASS）配置不产生这些文件，且同尾号的全国账号可能还在，只在删全国账号时清。
@@ -1769,8 +1747,8 @@ def build_state():
         "settings": load_global_settings(),
         "mail": {**(_load_json_safe(_data_dir() / "mail_settings.json") or {}),
                  "password": "******" if (_load_json_safe(_data_dir() / "mail_settings.json") or {}).get("password") else ""},
-        # 被吞掉的异常计数：排障时先看这里，就知道「是哪一处静默失败」
-        "diagnostics": {"swallowed": dict(SWALLOWED)},
+        # 最近被吞掉的异常：排障时先看这里，就知道「是哪一处静默失败」
+        "diagnostics": {"swallowed": swallowed_diagnostics()},
     }
 
 

@@ -26,8 +26,9 @@ def _log(msg):
         d.mkdir(exist_ok=True)
         with open(d / "startup.log", "a", encoding="utf-8") as f:
             f.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {msg}\n")
-    except Exception:
-        pass
+    except Exception as exc:
+        from common import _swallow
+        _swallow("desktop.startup_log", exc)
 
 
 def _fail(msg):
@@ -37,8 +38,9 @@ def _fail(msg):
     try:
         import ctypes
         ctypes.windll.user32.MessageBoxW(0, msg, "签到控制台", 0x10)
-    except Exception:
-        pass
+    except Exception as exc:
+        from common import _swallow
+        _swallow("desktop.messagebox", exc)
 
 
 RUN_SCRIPT_FLAG = "--run-script"
@@ -159,8 +161,9 @@ def main():
     try:
         import webbrowser
         webbrowser.open(url)
-    except Exception:
-        pass
+    except Exception as exc:
+        from common import _swallow
+        _swallow("desktop.browser", exc)
     _log(f"回退浏览器模式，服务常驻 {url}")
     try:
         srv.serve_forever()
