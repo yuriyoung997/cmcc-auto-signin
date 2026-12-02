@@ -51,6 +51,26 @@ UA_MOBILE = ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) "
              "AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148/wkwebview")
 
 
+# ---- 被吞掉的异常要留痕 ------------------------------------------------
+# 与 dashboard._swallow 同一套口径：只累计「哪个上下文吞了几次、最后一次是什么」，
+# 不改变控制流。dashboard 有自己的 SWALLOWED 供 /api/state 暴露，这里独立一份，
+# 避免 common 反向依赖 dashboard（dashboard 是从本模块导入的）。
+SWALLOWED = {}
+_SWALLOW_LOCK = threading.Lock()
+
+
+def _swallow(ctx: str, exc: BaseException = None, keep_examples: int = 3) -> str:
+    """记录一次被吞掉的异常，返回一句话方便拼进日志。"""
+    msg = f"{type(exc).__name__}: {exc}" if exc is not None else "unknown"
+    with _SWALLOW_LOCK:
+        slot = SWALLOWED.setdefault(ctx, {"count": 0, "at": "", "examples": []})
+        slot["count"] += 1
+        slot["at"] = datetime.now().strftime("%m-%d %H:%M:%S")
+        if len(slot["examples"]) < keep_examples and msg not in slot["examples"]:
+            slot["examples"].append(msg)
+    return f"[{ctx}] {msg}"
+
+
 def setup_utf8():
     """把 stdout / stderr 都固定成 UTF-8。
 
@@ -61,8 +81,8 @@ def setup_utf8():
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8", errors="replace")
-        except Exception:
-            pass
+        except Exception as e:
+            _swallow("utf8.reconfigure", e)
 
 
 setup_utf8()
@@ -185,8 +205,8 @@ def file_lock(path, timeout=20.0):
                 else:
                     import fcntl
                     fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
-            except OSError:
-                pass
+            except OSError as e:
+                _swallow("lock.unlock", e)
     finally:
         fh.close()
 
@@ -246,14 +266,14 @@ def find_har_files(extra_dirs=None):
     cands = []
     try:
         cands += list(BASE.glob("*.har"))
-    except Exception:
-        pass
+    except Exception as e:
+        _swallow("har.scan.project", e)
     dl = Path.home() / "Downloads"
     if dl.is_dir():
         try:
             cands += list(dl.glob("*.har"))
-        except Exception:
-            pass
+        except Exception as e:
+            _swallow("har.scan.downloads", e)
     for wx_root in (Path("D:/wechat/xwechat_files"), Path("C:/wechat/xwechat_files")):
         if wx_root.is_dir():
             try:
@@ -261,8 +281,8 @@ def find_har_files(extra_dirs=None):
                 cands += list(wx_root.glob("*/msg/file/*/*.har"))
                 # 另有一处落在 temp/RWTemp
                 cands += list(wx_root.glob("*/temp/RWTemp/*/*/*.har"))
-            except Exception:
-                pass
+            except Exception as e:
+                _swallow("har.scan.wechat", e)
     for d in (extra_dirs or []):
         try:
             p = Path(str(d))
@@ -270,15 +290,16 @@ def find_har_files(extra_dirs=None):
                 cands.append(p)
             elif p.is_dir():
                 cands += list(p.glob("*.har"))
-        except Exception:
-            pass
+        except Exception as e:
+            _swallow("har.scan.extra", e)
 
     files = []
     seen = set()
     for p in cands:
         try:
             rp = p.resolve()
-        except Exception:
+        except Exception as e:
+            _swallow("har.resolve", e)
             continue
         if rp in seen or not p.is_file():
             continue
@@ -345,8 +366,8 @@ def script_seconds_today(day) -> float:
             continue
         try:
             total += float(r.get("sec") or 0)
-        except (TypeError, ValueError):
-            pass
+        except (TypeError, ValueError) as e:
+            _swallow("stats.sec", e)
     return total
 
 # 名字里出现这些词 = 有门槛才能用（要充值 / 满额 / 指定场景抵扣），不算「到手可用」。
@@ -1120,12 +1141,14 @@ class RotatingLog:
             try:
                 day = f.name[len(stem) + 1:].rsplit(".", 1)[0]
                 age = (today - date.fromisoformat(day)).days
-            except Exception:
+            except Exception as e:
+                _swallow("log.archive.date", e)
                 continue
             if age >= self.keep:
                 try:
                     f.unlink()
-                except OSError:
+                except OSError as e:
+                    _swallow("log.archive.unlink", e)
                     continue
 
     def write(self, text):
