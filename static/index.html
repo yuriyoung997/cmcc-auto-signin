@@ -114,7 +114,7 @@
 
       <!-- 凭证与账号 -->
       <div class="page" id="p-token">
-        <div class="phead"><div><h2>凭证与账号</h2><div class="desc">添加号码、导入抓包文件、查看凭证还能用多久</div></div></div>
+        <div class="phead"><div><h2>凭证与账号</h2><div class="desc">添加号码、导入抓包文件、查看凭证状态</div></div></div>
         <div class="panel">
           <h3>账号 <span class="hint">一个号码两张卡：全国签到 + 福建活动</span></h3>
           <div id="acctBox"></div>
@@ -272,7 +272,7 @@
       <div class="page" id="p-seckill">
         <div class="phead"><div><h2 title="cmcc_seckill.py">秒杀抢券</h2><div class="desc">签到有礼「每周秒杀」：每天 12:00 抢 1 元话费券，库存通常只有 1 份</div></div></div>
         <div class="panel">
-          <h3>实时准备状态 <span class="hint">会随后台探测动态刷新</span></h3>
+          <h3>实时准备状态 <span class="hint">全国签到后自动更新，剩余时间实时倒计时</span></h3>
           <div class="status-card">
             <div class="frow"><label>会话就绪</label><span id="skSess">加载中…</span></div>
           </div>
@@ -291,7 +291,7 @@
             <ul>
               <li><b>抢券流程</b>：校服务器时间 → 拉场次 → 查当日资格 → 提前 0.4 秒出手抢券，被拒后每 2 秒核对库存直到终态或达到上限。</li>
               <li><b>活动会话（2 小时寿命）</b>：每次全国签到成功会建立会话，实测仅凭会话即可抢券，但准时 120 分钟失效；因此由晨间一站式任务（11:40）在同一张票据内依次完成签到、会话刷新，并等到 11:59:50 出手秒杀。</li>
-              <li><b>断票热恢复</b>：等待期间若会话题未就绪，脚本会每 15 秒重读配置；期间重新导入 HAR 会自动接上，无需重启。</li>
+              <li><b>断票热恢复</b>：等待期间若会话未就绪，脚本会每 15 秒重读配置；期间重新导入 HAR 会自动接上，无需重启。</li>
             </ul>
           </details>
         </div>
@@ -308,7 +308,7 @@
             <button type="button" class="btn" data-act="run-games" data-mode="dry">只查状态</button>
             <button type="button" class="btn" data-act="run-games" data-mode="tasks">顺带做 AI豆任务</button>
           </div>
-          <div class="warnbox">拓展活动依赖全国签到<b>有效票据</b>（通常存活 30~46 分钟），票据过期前会三个都跑不通。</div>
+          <div class="warnbox">拓展活动依赖全国签到<b>有效票据</b>（通常存活 30~46 分钟），票据过期后三个都会跑不通。</div>
           <div id="gmBox"></div>
           <details class="guide">
             <summary>三个活动的消耗窗口与计划任务时间说明</summary>
@@ -317,7 +317,7 @@
               <li><b>追剧领福利</b>：抽奖次数只在<b>周日</b>开放（其余时间只打卡、做视频任务攒次数）。</li>
               <li><b>全民掼蛋挑战赛</b>：每周一刷新任务，可用抽奖机会自动抽完。</li>
             </ul>
-            计划任务 <code>MobileGames</code> 默认每天 <b>12:05</b> 自动跑一轮，非抽奖窗口只报余额不消耗。
+            拓展活动已并入晨间一站式计划任务 <code>MobileMorning</code>（默认每天 <b>11:40</b> 自动跑一轮），非抽奖窗口只报余额不消耗。
           </details>
         </div>
       </div>
