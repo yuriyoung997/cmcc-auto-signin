@@ -163,6 +163,8 @@ function _isEditingPanel(panelId){
   return !!(p&&document.activeElement&&p.contains(document.activeElement));
 }
 
+export function hasDirtyForm(){return Object.values(_dirtyForms).some(Boolean);}
+
 export function initDirtyForms(){
   const groups={
     settings:['sBark','sSendkey','sPushplus'],
