@@ -224,7 +224,7 @@ export function renderDaily(){
   const dd=STATE.daily||{};
   const keys=Object.keys(dd).filter(k=>dd[k]&&((dd[k].tiers&&dd[k].tiers.length)||dd[k].sign));
   if(!keys.length){
-    setHtml(box,html`<div class="empty">还没有记录。跑一次 BASS 任务后，这里会显示三档奖励的领取状态和福袋进度。</div>`);
+    setHtml(box,html`<div class="empty">还没有记录。在总览点「只跑福建活动」或在「手动执行」跑一次后，这里会显示三档奖励的领取状态和福袋进度。</div>`);
     return;
   }
   setHtml(box,keys.map(k=>{
@@ -240,7 +240,7 @@ export function renderDaily(){
     const lk=a.lucky||{};
     const sg=a.sign||{};
     const fr=a.feed_reward;
-    const frLine=fr?html`<div class="warnbox fr-warn">⚑ 投喂累计奖励 <b>${fr.fodder}</b> 饲料可领未领 · ${fr.expire} 过期</div>`:'';
+    const frLine=fr?html`<div class="warnbox fr-warn">⚑ 投喂累计奖励 <b>${fr.fodder}</b> 饲料可领未领 · ${fr.expire} 过期（运行一次福建活动即可领取）</div>`:'';
     const pct=lk.need?Math.min(100,Math.round((lk.current/lk.need)*100)):0;
     const bar=lk.need?html`<div class="pbar"><div class="pbar-fill${lk.triggered?' ok':''}" style="width:${pct}%"></div></div>`:'';
     const signLine=sg.cycle!=null?html`<div class="daily-sign">
@@ -320,7 +320,7 @@ export function renderSeckillInfo(){
   const skS=$('skSess');
   if(skS){
     const ss=(STATE.seckill_sessions||[]);
-    if(!ss.length){setHtml(skS,html`<span class="tone-warn">暂无会话 —— 请先跑一次 qwhdhub 签到</span>`);}
+    if(!ss.length){setHtml(skS,html`<span class="tone-warn">暂无会话 —— 请先到「总览」点「只跑全国签到」建立会话</span>`);}
     else{
       setHtml(skS,ss.map(x=>{
         const t=x.at?x.at.replace('T',' ').slice(5,16):'?';

@@ -46,7 +46,7 @@ export function capEnd(){
     const head=`最近一次执行 · ${new Date().toLocaleTimeString('zh-CN',{hour12:false})}（${buf.length} 行）`;
     const body=buf.length
       ? buf.map(l=>html`<div class="${colorize(l)}">${l}</div>`)
-      : html`<div class="dim">（本次没有输出）</div>`;
+      : html`<div class="dim">（本次没有输出，可切到「日志」页查看完整记录）</div>`;
     setHtml(box,html`<div class="outbox"><div class="outbox-head"><span class="ob-badge ${badgeCls}">${badgeTxt}</span><span class="h">${head}</span><button type="button" class="btn sm" data-nobusy data-act="copy-cap-box">复制</button></div><div class="outbox-body">${body}</div></div>`);
   }
   if(then)then(buf.slice());
@@ -156,7 +156,7 @@ export function detectLevel(){
   capStart('xxl',lines=>{
     const m=lines.join('\n').match(/当前真实关卡:\s*(\d+)/);
     if(m)toast('当前真实关卡 '+m[1]+'（运行时自动使用，不用手填）');
-    else toast('没读到关卡号（可能凭证失效），看下方输出',true);
+    else toast('没读到关卡号（多为凭证失效），请看下方输出并在「凭证与账号」重新导入 HAR',true);
   });
   act({action:'xxl_run',file:V('xxlFile'),dry:1},xxlAfter).then(capArm);
 }

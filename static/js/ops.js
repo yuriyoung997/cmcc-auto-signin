@@ -19,7 +19,7 @@ export function codeText(c,kind){
   if(c===267010)return html`<span class="tone-sub">已禁用</span>`;
   if(c==null)return '—';
   const link=kind?html` <button type="button" class="link-btn" data-nobusy data-act="open-log" data-kind="${kind}">看日志</button>`:'';
-  return c===1?html`<span class="tone-bad" title="退出码 1：多为票据失效">失败</span>${link}`
+  return c===1?html`<span class="tone-bad" title="退出码 1：多为凭证过期，请点右侧「看日志」确认后重新导入 HAR">失败</span>${link}`
     :html`<span class="tone-bad">异常 ${c}</span>${link}`;
 }
 
@@ -100,7 +100,7 @@ export async function unregAllSched(){
 export async function regSched(kind){
   const el=$('st_'+kind), t=el?el.value.trim():'';
   const m=/^(\d{1,2}):(\d{2})$/.exec(t);
-  if(!m||+m[1]>23||+m[2]>59){toast('触发时刻格式应为 HH:MM（00:00~23:59）',true);return;}
+  if(!m||+m[1]>23||+m[2]>59){toast('触发时刻格式不对，请按 HH:MM 填写（如 11:40，范围 00:00~23:59）',true);return;}
   el.dataset.dirty='';
   const r=await act({action:'sched_reg',kind:kind,time:t});
   if(r&&r.ok)store.pendingSchedRefresh=true;
@@ -116,7 +116,7 @@ export function renderModalLogLines(){
   const shown=_modalLogErrOnly?_modalLogLines.filter(l=>colorize(l)==='err'):_modalLogLines;
   setHtml(pre,shown.length
     ? joinHtml(shown.map(l=>html`<span class="${colorize(l)}">${l}</span>`),'\n')
-    : '（没有符合条件的日志行）');
+    : '（没有符合条件的日志行，可取消「只看错误」查看全部）');
   const box=pre.parentElement;if(box)box.scrollTop=box.scrollHeight;
 }
 export function toggleModalErr(){
@@ -128,13 +128,13 @@ export function copyModalLog(){copyText(_modalLogLines.join('\n'),'已复制任�
 export async function openLog(kind){
   const STATE=store.state;
   const name=(STATE&&STATE.sched_logs||{})[kind];
-  if(!name){toast('不知道这个任务对应哪个日志',true);return;}
+  if(!name){toast('未找到该任务对应的日志文件，请先点「刷新状态」后重试',true);return;}
   _modalLogErrOnly=false;
   openModal('任务日志 · '+name,html`<div class="infobox">正在读取…</div>`);
   let r;
   try{r=await(await fetch('/api/tasklog?name='+encodeURIComponent(name)+'&tail=300')).json();}
-  catch(e){r={err:String(e&&e.message||e)};}
-  if(r.err){setHtml('mBody',html`<div class="warnbox">读取失败：${r.err}</div>`);return;}
+  catch(e){r={err:'连不上控制台服务（'+String(e&&e.message||e)+'）'};}
+  if(r.err){setHtml('mBody',html`<div class="warnbox">读取日志失败：${r.err}。请确认程序仍在运行后点「刷新」重试，或直接打开项目 logs\\ 目录查看。</div>`);return;}
   if(r.missing){setHtml('mBody',html`<div class="warnbox">还没有这个日志文件 —— 该任务尚未运行过。可以在「定时任务」页点该行「注册/更新」，或等它到点自动跑。</div>`);return;}
   _modalLogLines=r.lines||[];
   setHtml('mBody',html`<div class="frow mb-10">
@@ -375,8 +375,8 @@ export function initHarDrop(){
 export function importHar(){
   const inp=$('harFile');
   const f=(inp&&inp.files&&inp.files[0])||_droppedHarFile;
-  if(!f){toast('先选择一个抓包文件（.har）',true);return;}
-  if(harBusy){toast('上一份还在导入，等它出报告再点',true);return;}
+  if(!f){toast('请先拖拽或点击上方区域选择一个抓包文件（.har / .json）',true);return;}
+  if(harBusy){toast('上一份抓包文件还在导入，请等下方出报告后再点',true);return;}
   harBusy=true;
   _setHarBtnBusy(true);
   const mb=(f.size/1048576).toFixed(1);
@@ -399,8 +399,8 @@ export function importHar(){
     setHarProgress(null,`已处理：${f.name}（${mb} MB）`);
     let r=null;
     try{r=JSON.parse(xhr.responseText||'{}');}
-    catch(e){r={ok:false,err:'解析响应失败（HTTP '+xhr.status+'）'};}
-    if(!r.ok){const m=r.err||'HAR 导入失败';toast(m,true);showErr(m);}
+    catch(e){r={ok:false,err:'服务端响应异常（HTTP '+xhr.status+'），请刷新页面后重试导入，或查看「日志」页排查'};}
+    if(!r.ok){const m=r.err||'HAR 导入失败，请确认文件完整并包含移动 App 抓包记录后重试';toast(m,true);showErr(m);}
     else{clearErr();if(r.msg)toast(r.msg);}
     afterHar(r);
     hooks.pullLogs();hooks.pullState(true);
@@ -408,10 +408,10 @@ export function importHar(){
   xhr.onerror=()=>{
     harBusy=false;
     _setHarBtnBusy(false);
-    setHarProgress(null,'上传失败，请确认控制台服务仍在运行');
-    const r={ok:false,err:'上传失败：网络断开或文件读取受限'};
+    setHarProgress(null,'上传失败，请确认程序仍在运行后重试');
+    const r={ok:false,err:'上传失败（连不上控制台服务或文件无法读取），请确认程序仍在运行、文件未被占用后重新选择导入'};
     toast(r.err,true);showErr(r.err);afterHar(r);
   };
-  xhr.onabort=()=>{harBusy=false;_setHarBtnBusy(false);setHarProgress(null,'上传已取消');};
+  xhr.onabort=()=>{harBusy=false;_setHarBtnBusy(false);setHarProgress(null,'上传已取消，可重新点击「导入所选文件」');};
   xhr.send(f);
 }

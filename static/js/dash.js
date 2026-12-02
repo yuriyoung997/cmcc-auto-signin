@@ -24,7 +24,7 @@ export function renderNavBadges(){
   if(!STATE)return;
   const accts=STATE.raw_accounts||[];
   const hasEmpty=accts.length>0&&accts.every(a=>a.token_state==='empty');
-  setNavBadge('token',hasEmpty?'bad':'',hasEmpty?'有账号凭证为空':'');
+  setNavBadge('token',hasEmpty?'bad':'',hasEmpty?'有账号凭证为空，请到「凭证与账号」导入抓包文件':'');
 
   const hasFr=Object.values(STATE.daily||{}).some(v=>v&&v.feed_reward);
   const hasDailyOpen=Object.values(STATE.daily||{}).some(v=>v&&v.sign&&v.sign.open&&!v.sign.today);
@@ -43,12 +43,12 @@ export function renderNavBadges(){
 
   const ss=STATE.seckill_sessions||[];
   const hasDeadSess=ss.some(x=>{const l=sessLeftMin(x);return l!=null&&l<=0;});
-  setNavBadge('seckill',hasDeadSess?'warn':'',hasDeadSess?'秒杀活动会话已过期':'');
+  setNavBadge('seckill',hasDeadSess?'warn':'',hasDeadSess?'秒杀活动会话已过期，重新执行全国签到即可重建':'');
 
   const sch=STATE.sched||[];
   const hasFail=sch.some(x=>x.code!=null&&x.code!==0&&x.code!==267011&&x.code!==267009&&x.code!==267014&&x.code!==267010);
   const noSched=(STATE.sched_read_ok===true&&sch.length===0);
-  setNavBadge('sched',hasFail?'bad':(noSched?'warn':''),hasFail?'有计划任务上次执行失败':(noSched?'尚未配置计划任务':''));
+  setNavBadge('sched',hasFail?'bad':(noSched?'warn':''),hasFail?'有计划任务上次执行失败，请点「看日志」排查':(noSched?'尚未配置计划任务，请到「定时任务」一键配置':''));
 
   const running=!!((STATE.task&&STATE.task.running)||store.lastRunning);
   setNavBadge('logs',running?'run':'',running?'正在输出实时日志':'');
@@ -203,7 +203,7 @@ export function renderKpiAndCards(){
     ];
     return html`<div class="acct">
       <div class="acct-head"><span class="phone" title="${g.phone}">${mask(g.phone)}</span><div class="acct-meta">${headBadges}</div></div>
-      <div class="acct-body">${plats.length?plats:html`<div class="plat"><div class="empty">未配置任何平台</div></div>`}</div>
+      <div class="acct-body">${plats.length?plats:html`<div class="plat"><div class="empty">未配置任何平台，请到「凭证与账号」新建账号并导入抓包文件</div></div>`}</div>
     </div>`;
   }));
 }
