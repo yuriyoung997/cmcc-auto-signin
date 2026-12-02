@@ -1498,7 +1498,39 @@ class FakeHttpResp:
 
 
 class TestWedPuzzle(unittest.TestCase):
-    """周三充值日拼图任务、抽奖与领券。"""
+    """周三充值日：签到打卡（拼图/抽奖辅助函数保留待 constId 确认后启用）。"""
+
+    def test_is_signed_accepts_int_and_str(self):
+        from cmcc_wed import is_signed
+        self.assertTrue(is_signed({"isTodaySign": 1}))
+        self.assertTrue(is_signed({"isTodaySign": "1"}))
+        self.assertFalse(is_signed({"isTodaySign": 0}))
+        self.assertFalse(is_signed({}))
+
+    def test_sign_task_not_manual(self):
+        import cmcc_wed as W
+        lines = W.task_lines([{"taskId": W.SIGN_TASK_ID,
+                               "title": "浏览签到活动页面", "status": 0}])
+        self.assertTrue(any("可自动上报" in l for l in lines),
+                        "签到打卡任务必须可自动化")
+
+    def test_do_sign_retries_on_160030(self):
+        import cmcc_wed as W
+        calls = []
+
+        class FS:
+            def post(self, url, json=None, headers=None, timeout=None):
+                calls.append(json)
+                if len(calls) < 3:
+                    return FakeHttpResp({"code": "160030", "msg": "网络异常，请稍后重试"})
+                return FakeHttpResp({"code": "0", "msg": "success"})
+
+        lines = []
+        with mock.patch.object(W.time, "sleep"):
+            W.do_sign(FS(), "ref", lines)
+        self.assertEqual(len(calls), 3, "160030 应重试到成功")
+        self.assertEqual(calls[0], {"taskId": "llym"})
+        self.assertTrue(any("打卡成功" in l for l in lines))
 
     def test_puzzle_complete_needs_every_piece(self):
         from cmcc_wed import puzzle_complete
