@@ -64,7 +64,7 @@ export function deleteAccount(file){
   cf(`确定删除账号 ${who}（${file}）吗？\n\n将删除配置文件、凭证状态与死号标记；历史到账台账保留。此操作不可撤销。`,
      ()=>{
        act({action:'account_delete',file:file}).then(r=>{
-         if(r&&r.ok){toast('已删除 '+file);hooks.pullState(true);}
+         if(r&&r.ok){toast('已删除 '+file);}
        });
      },{okText:'确认删除',danger:true});
 }

@@ -16,7 +16,7 @@ import {
   updSched, refreshSched, applyAllSched, unregAllSched, regSched, unregSched,
   openLog, toggleModalErr, copyModalLog, renderPolicy, feedAllToggle, savePolicy,
   renderSettings, saveSettings, mailProvider, saveMail, gotoSettings, afterHar, initHarDrop,
-  importHar, initDirtyForms,
+  importHar, initDirtyForms, hasDirtyForm,
 } from './js/ops.js';
 import {
   getCap, copyCapBox, runBass, runBassProbe, runLuck, runXunbao, pickStage, initManualBass,
@@ -356,6 +356,7 @@ export function boot(opts={}){
       const STATE=store.state;
       if(STATE&&STATE.task&&STATE.task.running)return;
       if(Date.now()-_lastActivity<60000)return;
+      if(hasDirtyForm())return;
       location.reload();
     },6*60*60*1000);
     window.addEventListener('error',e=>{
