@@ -1675,7 +1675,7 @@ _ACTIONS = {
 
 def do_action(body: dict):
     act = body.get("action", "")
-    fn = _ACTIONS.get(act)
+    fn = _ACTIONS.get(act) if isinstance(act, str) else None
     if fn is None:
         return {"ok": False, "err": f"未知动作 {act}"}
     accts = scan_accounts()
