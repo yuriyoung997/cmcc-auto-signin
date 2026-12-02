@@ -20,6 +20,7 @@ import sys
 import threading
 import time
 import uuid
+from collections import deque
 from contextlib import contextmanager
 from datetime import date, datetime
 from pathlib import Path
@@ -51,24 +52,33 @@ UA_MOBILE = ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) "
              "AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148/wkwebview")
 
 
-# ---- 被吞掉的异常要留痕 ------------------------------------------------
-# 与 dashboard._swallow 同一套口径：只累计「哪个上下文吞了几次、最后一次是什么」，
-# 不改变控制流。dashboard 有自己的 SWALLOWED 供 /api/state 暴露，这里独立一份，
-# 避免 common 反向依赖 dashboard（dashboard 是从本模块导入的）。
 SWALLOWED = {}
 _SWALLOW_LOCK = threading.Lock()
+_SWALLOWED_RECENT = deque(maxlen=50)
 
 
 def _swallow(ctx: str, exc: BaseException = None, keep_examples: int = 3) -> str:
     """记录一次被吞掉的异常，返回一句话方便拼进日志。"""
-    msg = f"{type(exc).__name__}: {exc}" if exc is not None else "unknown"
+    error_type = type(exc).__name__ if exc is not None else "unknown"
+    msg = f"{error_type}: {exc}" if exc is not None else error_type
     with _SWALLOW_LOCK:
         slot = SWALLOWED.setdefault(ctx, {"count": 0, "at": "", "examples": []})
         slot["count"] += 1
-        slot["at"] = datetime.now().strftime("%m-%d %H:%M:%S")
+        now = datetime.now().astimezone()
+        slot["at"] = now.strftime("%m-%d %H:%M:%S")
+        # Context labels are source-code literals. Exception messages may contain secrets.
+        _SWALLOWED_RECENT.append({
+            "ctx": ctx, "type": error_type, "at": now.isoformat(timespec="seconds"),
+        })
         if len(slot["examples"]) < keep_examples and msg not in slot["examples"]:
             slot["examples"].append(msg)
     return f"[{ctx}] {msg}"
+
+
+def swallowed_diagnostics() -> list[dict]:
+    """Return the most recent process-local events without exception messages."""
+    with _SWALLOW_LOCK:
+        return [event.copy() for event in reversed(_SWALLOWED_RECENT)]
 
 
 def setup_utf8():

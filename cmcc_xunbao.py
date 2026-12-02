@@ -37,7 +37,7 @@ import sys
 import time
 from datetime import datetime
 
-from common import (api_get, api_post, app_base, atomic_write_json, file_lock, known_dead,
+from common import (_swallow, api_get, api_post, app_base, atomic_write_json, file_lock, known_dead,
                     load_json, make_session, mask_phone, record_award, setup_utf8, update_json)
 
 setup_utf8()
@@ -240,8 +240,8 @@ def save_state(phone, info, rolls=0, prizes=0):
 
     try:
         update_json(STATE_FILE, mutate)
-    except Exception:
-        pass
+    except Exception as exc:
+        _swallow("xunbao.state", exc)
 
 
 # ---------------------------------------------------------------- 单账号流程
@@ -409,8 +409,8 @@ def _run_activity(api, tag, phone_hint, args):
                         tasks = new_tasks
             except XunbaoRequestError:
                 raise
-            except Exception:
-                pass
+            except Exception as exc:
+                _swallow("xunbao.task_refresh", exc)
 
     # ---- 领取待领取奖品 ----
     new_prizes = []
