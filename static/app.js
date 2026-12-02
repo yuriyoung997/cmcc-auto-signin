@@ -193,6 +193,7 @@ async function tick(){
   await Promise.all([pullState(), pullLogs()]);
   const STATE=store.state, cap=getCap();
   const running=!!((STATE&&STATE.task&&STATE.task.running)||store.lastRunning||(cap&&cap.armed));
+  if(hidden&&!running){clearTimeout(_pollTimer);return;}  // 页面隐藏且无任务：停止轮询，切回可见时 kickPoll 恢复
   schedulePoll(hidden?60000:(running?1000:15000));
 }
 

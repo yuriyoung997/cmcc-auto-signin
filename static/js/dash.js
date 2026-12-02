@@ -23,7 +23,7 @@ export function renderNavBadges(){
   const STATE=store.state;
   if(!STATE)return;
   const accts=STATE.raw_accounts||[];
-  const hasEmpty=accts.length>0&&accts.every(a=>a.token_state==='empty');
+  const hasEmpty=accts.some(a=>a.token_state==='empty');
   setNavBadge('token',hasEmpty?'bad':'',hasEmpty?'有账号凭证为空':'');
 
   const hasFr=Object.values(STATE.daily||{}).some(v=>v&&v.feed_reward);
