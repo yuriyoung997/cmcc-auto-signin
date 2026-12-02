@@ -791,7 +791,7 @@ SCHED_DEF = {
     # 已精简为 3 个：原来的 8 个里，TokenLifeProbe/JwtKeepAlive 只是探测票据
     # （app_token 无法续命，探到过期也没动作），其余拆开的任务全部并进 Morning。
     "morning":   ("MobileMorning", "run_morning.bat", "daily",
-                  "每天 {t} 运行（签到+消消乐+拓展+豆苗+领券+秒杀，一张票跑完）"),
+                  "每天 {t} 运行（签到+消消乐+拓展+豆苗+领券+周三充值日签到+秒杀，一张票跑完）"),
     "daily":     ("MobileDailyReward", "run_daily_reward.bat", "hourly",
                   "每小时一次（长期运行，BASS 三档间隔 60 分钟，必须分开领）"),
     "mail":      ("MobileMailWatch", "run_mail_watch.bat", "10m",
