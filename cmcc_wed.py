@@ -69,23 +69,6 @@ def puzzle_complete(pieces: dict) -> bool:
     )
 
 
-def puzzle_lines(state: dict) -> list[str]:
-    lines = []
-    pics = state.get("pictureList") or {}
-    for idx in sorted(pics, key=lambda x: int(x) if str(x).isdigit() else 999):
-        pieces = pics[idx] or {}
-        held = {k: int(v) for k, v in pieces.items()
-                if str(v).isdigit() and int(v) >= 1}
-        have, total = len(held), len(pieces)
-        dup = sum(n - 1 for n in held.values() if n > 1)
-        tier = TIER_NAMES.get(f"dp{idx}", f"dp{idx}")
-        mark = "，已集齐" if puzzle_complete(pieces) else ""
-        if dup:
-            mark += f"，重复碎片 {dup} 份"
-        lines.append(f"拼图{idx}（{tier}）：{have}/{total}{mark}")
-    return lines
-
-
 def quota_left(task: dict) -> int | None:
     """月度剩余次数；没有配额字段时不由客户端设限。"""
     req = task.get("requireTimes")
