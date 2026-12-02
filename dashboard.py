@@ -1033,585 +1033,652 @@ def _push_global(title: str, detail: str, ok_msg: str) -> dict:
     return {"ok": False, "err": "推送发送失败：请检查推送 Token / Bark 地址是否有效"}
 
 
-def do_action(body: dict):
-    act = body.get("action", "")
-    accts = scan_accounts()
+def _act_refresh_status(body, accts):
+    return act_refresh_status()
 
-    if act == "refresh_status":
-        return act_refresh_status()
 
-    if act == "run_all":
-        plat = body.get("platform", "all")
-        cmd = py("run_all.py", "--platform", plat)
-        if body.get("dry"):
+def _act_run_all(body, accts):
+    plat = body.get("platform", "all")
+    cmd = py("run_all.py", "--platform", plat)
+    if body.get("dry"):
+        cmd.append("--dry-run")
+    luck = plat == "all" and bool(body.get("luck"))
+    # 消消乐跟大转盘不互斥：run_all 里两者本就是独立判断（770-774），
+    # 寻宝还会按本轮真做过的事同时上报「参与转盘」「参与消消乐」两个加骰任务。
+    xxl = plat == "all" and bool(body.get("xxl"))
+    if luck:
+        cmd.append("--luck")
+    if xxl:
+        cmd.append("--xxl")
+        times = body.get("xxl_times") or (load_policy().get("xxl") or {}).get("times", 5)
+        cmd += ["--xxl-times", str(times)]
+    # 拓展活动（游戏中心 / 追剧 / 抽话费）每天都能打卡做任务，抽奖窗口由脚本
+    # 自己拦（游戏币周六、追剧周日），非窗口只报余额不消耗。一键理应带上，
+    # 否则写好的代码只能等 12:05 定时任务或单独进「拓展活动」页点。
+    games = plat == "all" and bool(body.get("games"))
+    if games:
+        cmd.append("--games")
+    # 签到页 AI豆任务跟着一键跑：否则要单独点「签到」才能做
+    tasks = plat == "all" and bool(body.get("tasks"))
+    if tasks:
+        cmd.append("--tasks")
+    # AI豆苗养成记默认不进 all，一键按钮显式带上（与 qwhd 共用 app_token）
+    doumi = plat == "all" and bool(body.get("doumi"))
+    if doumi:
+        cmd.append("--doumi")
+    if body.get("seckill"):
+        cmd.append("--seckill")
+        if body.get("seckill_at"):
+            cmd += ["--seckill-at", body["seckill_at"]]
+    # 环闽寻宝的骰子当天不用就作废，而且寻宝里本身还有「参与消消乐 / 大转盘」
+    # 两个加骰子任务，所以只要跑福建这一路就顺带投掉（全国签到不带）。
+    xunbao = plat in ("all", "bass") and bool(body.get("xunbao", True))
+    if xunbao:
+        cmd.append("--xunbao")
+        if load_policy().get("xunbao_tasks", True):
+            cmd.append("--xunbao-tasks")
+        if load_policy().get("xunbao_mutual", True):
+            cmd.append("--xunbao-mutual")
+    pname = {"all": "全部平台", "qwhd": "全国签到", "bass": "福建活动",
+             "none": "不跑签到"}.get(plat, plat)
+    title = "签到领福利" if luck else "一键签到"
+    label = "%s（%s%s%s%s%s%s%s%s）" % (title, pname, "，只读检查" if body.get("dry") else "",
+                              "，含消消乐" if xxl else "",
+                              "，含寻宝" if xunbao else "",
+                              "，含游戏中心" if games else "",
+                              "，含AI豆任务" if tasks else "",
+                              "，含AI豆苗" if doumi else "",
+                              "，含秒杀" if body.get("seckill") else "")
+    return _start(label, cmd)
+
+
+def _act_voucher_run(body, accts):
+    dry = bool(body.get("dry"))
+    key = body.get("key")
+    if key:
+        a = _find_account(accts, "qwhdhub", key)
+        if not a:
+            return {"ok": False, "err": "账号不存在"}
+        cmd = py("cmcc_voucher.py", "--config", a["file"])
+        if dry:
             cmd.append("--dry-run")
-        luck = plat == "all" and bool(body.get("luck"))
-        # 消消乐跟大转盘不互斥：run_all 里两者本就是独立判断（770-774），
-        # 寻宝还会按本轮真做过的事同时上报「参与转盘」「参与消消乐」两个加骰任务。
-        xxl = plat == "all" and bool(body.get("xxl"))
-        if luck:
-            cmd.append("--luck")
-        if xxl:
-            cmd.append("--xxl")
-            times = body.get("xxl_times") or (load_policy().get("xxl") or {}).get("times", 5)
-            cmd += ["--xxl-times", str(times)]
-        # 拓展活动（游戏中心 / 追剧 / 抽话费）每天都能打卡做任务，抽奖窗口由脚本
-        # 自己拦（游戏币周六、追剧周日），非窗口只报余额不消耗。一键理应带上，
-        # 否则写好的代码只能等 12:05 定时任务或单独进「拓展活动」页点。
-        games = plat == "all" and bool(body.get("games"))
-        if games:
-            cmd.append("--games")
-        # 签到页 AI豆任务跟着一键跑：否则要单独点「签到」才能做
-        tasks = plat == "all" and bool(body.get("tasks"))
-        if tasks:
-            cmd.append("--tasks")
-        # AI豆苗养成记默认不进 all，一键按钮显式带上（与 qwhd 共用 app_token）
-        doumi = plat == "all" and bool(body.get("doumi"))
-        if doumi:
-            cmd.append("--doumi")
-        if body.get("seckill"):
-            cmd.append("--seckill")
-            if body.get("seckill_at"):
-                cmd += ["--seckill-at", body["seckill_at"]]
-        # 环闽寻宝的骰子当天不用就作废，而且寻宝里本身还有「参与消消乐 / 大转盘」
-        # 两个加骰子任务，所以只要跑福建这一路就顺带投掉（全国签到不带）。
-        xunbao = plat in ("all", "bass") and bool(body.get("xunbao", True))
-        if xunbao:
-            cmd.append("--xunbao")
-            if load_policy().get("xunbao_tasks", True):
-                cmd.append("--xunbao-tasks")
-            if load_policy().get("xunbao_mutual", True):
-                cmd.append("--xunbao-mutual")
-        pname = {"all": "全部平台", "qwhd": "全国签到", "bass": "福建活动",
-                 "none": "不跑签到"}.get(plat, plat)
-        title = "签到领福利" if luck else "一键签到"
-        label = "%s（%s%s%s%s%s%s%s%s）" % (title, pname, "，只读检查" if body.get("dry") else "",
-                                  "，含消消乐" if xxl else "",
-                                  "，含寻宝" if xunbao else "",
-                                  "，含游戏中心" if games else "",
-                                  "，含AI豆任务" if tasks else "",
-                                  "，含AI豆苗" if doumi else "",
-                                  "，含秒杀" if body.get("seckill") else "")
-        return _start(label, cmd)
-
-    if act == "voucher_run":
-        dry = bool(body.get("dry"))
-        key = body.get("key")
-        if key:
-            a = _find_account(accts, "qwhdhub", key)
-            if not a:
-                return {"ok": False, "err": "账号不存在"}
-            cmd = py("cmcc_voucher.py", "--config", a["file"])
-            if dry:
-                cmd.append("--dry-run")
-            else:
-                cmd.append("--go")
-            label = f"领券中心 · {a['key']}"
         else:
-            # 全部账号交给 run_all 的 --voucher-only，并行跑、汇总一条
-            cmd = py("run_all.py", "--voucher-only")
-            if dry:
-                cmd.append("--dry-run")
-            label = "领券中心（全部账号）"
-        return _start(label, cmd)
-
-    if act == "qwhd_run":
-        a = _find_account(accts, "qwhdhub", body.get("key"))
-        if not a:
-            return {"ok": False, "err": "账号不存在"}
-        cmd = py("cmcc_sign.py", "--config", a["file"])
-        if body.get("dry"): cmd.append("--dry-run")
-        if body.get("claim"): cmd.append("--claim")
-        if body.get("tasks"): cmd.append("--tasks")
-        if body.get("games"): cmd.append("--games")
-        return _start(f"全国签到 · {a['key']}", cmd,
-                      parser=(parse_qwhd_output, stats_key("qwhdhub", a["key"])))
-
-    if act == "bass_run":
-        a = _find_account(accts, "BASS", body.get("key"))
-        if not a:
-            return {"ok": False, "err": "账号不存在"}
-        cmd = py("cmcc_fj.py", "--config", a["file"])
-        if body.get("only"): cmd.append("--only")
-        if body.get("dry"): cmd.append("--dry-run")
-        if body.get("claim"): cmd.append("--claim")
-        if body.get("roll"): cmd.append("--roll")
-        feed = int(body.get("feed") or 0)
-        if feed: cmd += ["--feed", str(feed)]
-        if body.get("prize"): cmd += ["--prize", str(body["prize"])]
-        if body.get("feed_all"): cmd.append("--feed-all")
-        if body.get("auto_claim"): cmd.append("--auto-claim")
-        # 阶段满时的另一条路：放弃本阶奖品直接升阶（与 --auto-claim 互斥）
-        if body.get("continue_stage"): cmd.append("--continue-stage")
-        if body.get("tasks"): cmd.append("--tasks")
-        if body.get("fb"): cmd.append("--fb-tasks")
-        return _start(f"福建活动 · {a['key']}", cmd,
-                      parser=(parse_bass_output, stats_key("BASS", a["key"])))
-
-    if act == "bass_probe":
-        a = _find_account(accts, "BASS", body.get("key"))
-        if not a:
-            return {"ok": False, "err": "账号不存在"}
-        return _start(f"福建活动只读探测 · {a['key']}", py("probe_fj.py", "--config", a["file"]))
-
-    if act == "luck_run":
-        cmd = py("cmcc_luck.py")
-        if body.get("har"):
-            hf = safe_project_path(body["har"])
-            if hf is None:
-                return {"ok": False, "err": "HAR 路径必须是项目内的文件"}
-            cmd += ["--har", str(hf)]
-        if body.get("dry"):
+            cmd.append("--go")
+        label = f"领券中心 · {a['key']}"
+    else:
+        # 全部账号交给 run_all 的 --voucher-only，并行跑、汇总一条
+        cmd = py("run_all.py", "--voucher-only")
+        if dry:
             cmd.append("--dry-run")
-        if body.get("no_tasks"):
-            cmd.append("--no-tasks")
-        if body.get("max"):
-            cmd += ["--max", str(body["max"])]
-        return _start("优惠专区抽奖", cmd,
-                      parser=(parse_luck_output, ""))
+        label = "领券中心（全部账号）"
+    return _start(label, cmd)
 
-    if act == "xunbao_run":
-        cmd = py("cmcc_xunbao.py")
-        if body.get("key"):
-            cmd += ["--key", str(body["key"])]
-        if body.get("dry"):
-            cmd.append("--dry-run")
-        if body.get("tasks"):
+
+def _act_qwhd_run(body, accts):
+    a = _find_account(accts, "qwhdhub", body.get("key"))
+    if not a:
+        return {"ok": False, "err": "账号不存在"}
+    cmd = py("cmcc_sign.py", "--config", a["file"])
+    if body.get("dry"): cmd.append("--dry-run")
+    if body.get("claim"): cmd.append("--claim")
+    if body.get("tasks"): cmd.append("--tasks")
+    if body.get("games"): cmd.append("--games")
+    return _start(f"全国签到 · {a['key']}", cmd,
+                  parser=(parse_qwhd_output, stats_key("qwhdhub", a["key"])))
+
+
+def _act_bass_run(body, accts):
+    a = _find_account(accts, "BASS", body.get("key"))
+    if not a:
+        return {"ok": False, "err": "账号不存在"}
+    cmd = py("cmcc_fj.py", "--config", a["file"])
+    if body.get("only"): cmd.append("--only")
+    if body.get("dry"): cmd.append("--dry-run")
+    if body.get("claim"): cmd.append("--claim")
+    if body.get("roll"): cmd.append("--roll")
+    feed = int(body.get("feed") or 0)
+    if feed: cmd += ["--feed", str(feed)]
+    if body.get("prize"): cmd += ["--prize", str(body["prize"])]
+    if body.get("feed_all"): cmd.append("--feed-all")
+    if body.get("auto_claim"): cmd.append("--auto-claim")
+    # 阶段满时的另一条路：放弃本阶奖品直接升阶（与 --auto-claim 互斥）
+    if body.get("continue_stage"): cmd.append("--continue-stage")
+    if body.get("tasks"): cmd.append("--tasks")
+    if body.get("fb"): cmd.append("--fb-tasks")
+    return _start(f"福建活动 · {a['key']}", cmd,
+                  parser=(parse_bass_output, stats_key("BASS", a["key"])))
+
+
+def _act_bass_probe(body, accts):
+    a = _find_account(accts, "BASS", body.get("key"))
+    if not a:
+        return {"ok": False, "err": "账号不存在"}
+    return _start(f"福建活动只读探测 · {a['key']}", py("probe_fj.py", "--config", a["file"]))
+
+
+def _act_luck_run(body, accts):
+    cmd = py("cmcc_luck.py")
+    if body.get("har"):
+        hf = safe_project_path(body["har"])
+        if hf is None:
+            return {"ok": False, "err": "HAR 路径必须是项目内的文件"}
+        cmd += ["--har", str(hf)]
+    if body.get("dry"):
+        cmd.append("--dry-run")
+    if body.get("no_tasks"):
+        cmd.append("--no-tasks")
+    if body.get("max"):
+        cmd += ["--max", str(body["max"])]
+    return _start("优惠专区抽奖", cmd,
+                  parser=(parse_luck_output, ""))
+
+
+def _act_xunbao_run(body, accts):
+    cmd = py("cmcc_xunbao.py")
+    if body.get("key"):
+        cmd += ["--key", str(body["key"])]
+    if body.get("dry"):
+        cmd.append("--dry-run")
+    if body.get("tasks"):
+        cmd.append("--tasks")
+    if body.get("max"):
+        cmd += ["--max", str(body["max"])]
+    return _start("环闽寻宝记", cmd)
+
+
+def _act_seckill_run(body, accts):
+    f = safe_conf_path(body.get("file"))
+    if f is None or not f.is_file():
+        return {"ok": False, "err": "配置文件非法或不存在"}
+    at = str(body.get("at") or "").strip()
+    if at and not re.fullmatch(r"\d{1,2}:\d{2}(:\d{2})?", at):
+        return {"ok": False, "err": "开抢时刻格式应为 HH:MM[:SS]"}
+    cmd = py("cmcc_seckill.py", "--config", str(f))
+    if body.get("dry"):
+        cmd.append("--dry-run")
+    elif body.get("once"):
+        cmd.append("--once")
+    elif at:
+        cmd += ["--at", at]
+    return _start(f"秒杀抢券 · {f.stem}", cmd,
+                  parser=(parse_seckill_output, stats_key("qwhdhub", f.stem)))
+
+
+def _act_games_run(body, accts):
+    f = safe_conf_path(body.get("file"))
+    if f is None or not f.is_file():
+        return {"ok": False, "err": "配置文件非法或不存在"}
+    cmd = py("cmcc_sign.py", "--config", str(f), "--games")
+    if body.get("dry"):
+        cmd.append("--dry-run")
+    elif body.get("tasks"):
+        cmd.append("--tasks")
+    return _start(f"拓展活动 · {f.stem}", cmd)
+
+
+def _act_xxl_run(body, accts):
+    f = safe_conf_path(body.get("file"))
+    if f is None or not f.is_file():
+        return {"ok": False, "err": "配置文件非法或不存在"}
+    pol = load_policy().get("xxl") or {}
+    cmd = py("cmcc_xiaoxiaole.py", "--config", str(f))
+    # 「探测关卡」按钮也走只读：脚本的 dry-run 会打印真实关卡，绝不能真开局
+    if body.get("dry") or body.get("detect"):
+        cmd.append("--dry-run")
+    else:
+        # 前端现在从「设置 → 自动策略」读参数，传过来的是数字，
+        # subprocess 只接受字符串，这里统一转一道，否则会报
+        # 「expected str, bytes or os.PathLike object, not int」
+        cmd += ["--level", str(body.get("level", pol.get("level", 49))),
+                "--star", str(body.get("star", pol.get("star", 3))),
+                "--times", str(body.get("times", pol.get("times", 5))),
+                "--gap", str(body.get("gap", pol.get("gap", 12)))]
+        if pol.get("tasks"):
             cmd.append("--tasks")
-        if body.get("max"):
-            cmd += ["--max", str(body["max"])]
-        return _start("环闽寻宝记", cmd)
+    return _start("消消乐", cmd)
 
-    if act == "seckill_run":
-        f = safe_conf_path(body.get("file"))
-        if f is None or not f.is_file():
-            return {"ok": False, "err": "配置文件非法或不存在"}
-        at = str(body.get("at") or "").strip()
+
+def _act_xxl_all(body, accts):
+    # 多账号并行：走 run_all 的 ThreadPoolExecutor（每号一个子进程），
+    # 顺序是 抽奖 → 消消乐 → 寻宝，所以消消乐做完能顺手把「参与消消乐」
+    # 换来的骰子投掉。单号一局、同号不会重复开。
+    times = body.get("times") or (load_policy().get("xxl") or {}).get("times", 5)
+    cmd = py("run_all.py", "--platform", "none", "--xxl",
+             "--xxl-times", str(times), "--xunbao", "--xunbao-tasks")
+    if body.get("dry"):
+        cmd.append("--dry-run")
+    return _start("消消乐（全部账号并行，含寻宝）", cmd)
+
+
+def _act_har_import(body, accts):
+    har = body.get("har")
+    if har:
+        return _import_har_text(har, key=body.get("key"))
+    try:
+        import har_import as HI
+    except Exception as e:
+        return {"ok": False, "err": f"har_import 模块不可用：{e}"}
+    try:
+        d = body.get("dir") or None
+        if d is not None:
+            dp = Path(str(d)).resolve()
+            root = BASE.resolve()
+            if dp != root and root not in dp.parents:
+                return {"ok": False, "err": "扫描目录必须在项目内"}
+        if body.get("latest"):
+            # 只处理最新的一份，避免旧 HAR 里的过期票据覆盖新的
+            from common import find_har_files
+            cands = find_har_files()
+            if not cands:
+                return {"ok": False, "err": "没找到 HAR 文件（已查：项目目录 / 下载 / 微信接收目录）"}
+            newest = cands[0]
+            text = newest.read_text(encoding="utf-8", errors="ignore")
+            rep = [f"—— {newest.name}（{newest.stat().st_size // 1048576}MB）——"] + HI.apply(
+                text, key=(body.get("key") or None), source_path=newest)
+            used = 1
+        else:
+            rep, used = HI.scan_dir(d)
+    except Exception:
+        rep, used = ["✗ HAR 读取或导入失败"], 0
+    return _finish_har_import(HI, rep, used)
+
+
+def _act_bass_token_save(body, accts):
+    f = safe_conf_path(body.get("file"))
+    if f is None or f.parent.name != "configs_fj" or not f.is_file():
+        return {"ok": False, "err": "配置文件不存在或不在 configs_fj 下"}
+    cfg = load_json(f) or {}
+    tok = str(body.get("token", "")).strip()
+    if tok.startswith("Bearer "):
+        tok = tok[7:].strip()
+    cfg["bearer_token"] = tok
+    if body.get("phone"):
+        cfg["phone"] = str(body["phone"]).strip()
+    atomic_write_json(f, cfg, indent=2)
+    update_stats(stats_key("BASS", f.stem), token_bass="filled" if tok else "empty")
+    return {"ok": True, "msg": f"已保存 {f.name}（token {len(tok)} 字符）"}
+
+
+def _act_bass_token_new(body, accts):
+    return _new_account("BASS", body.get("name", ""), body.get("phone", ""))
+
+
+def _act_account_new(body, accts):
+    return _new_account(body.get("plat", ""), body.get("name", ""), body.get("phone", ""))
+
+
+def _act_account_save(body, accts):
+    # 手机号 / 失败推送 / 备注：原先只能手改 JSON，界面上没有入口
+    f = safe_conf_path(body.get("file"))
+    if f is None or not f.is_file():
+        return {"ok": False, "err": "配置文件不存在"}
+    cfg = load_json(f) or {}
+    phone = str(body.get("phone") or "").strip()
+    if phone and not re.fullmatch(r"1[3-9]\d{9}", phone):
+        return {"ok": False, "err": "手机号应为 11 位数字（1 开头）"}
+    if phone:
+        cfg["phone"] = phone
+    for field in ("bark_url", "serverchan_sendkey", "pushplus_token"):
+        if field not in body:
+            continue
+        v = str(body.get(field) or "").strip()
+        if v and field == "bark_url":
+            err = _check_bark_url(v)
+            if err:
+                return {"ok": False, "err": err}
+        if v and field == "serverchan_sendkey" and not re.fullmatch(r"[0-9A-Za-z]+", v):
+            return {"ok": False, "err": "SendKey 只能含字母和数字"}
+        if v and field == "pushplus_token" and not pushplus_token_ok(v):
+            return {"ok": False, "err": "PushPlus Token 格式不对（应为 32 位十六进制）"}
+        cfg[field] = v
+    if "note" in body:
+        cfg["note"] = str(body.get("note") or "")[:200]
+    atomic_write_json(f, cfg, indent=2)
+    return {"ok": True, "msg": f"已保存 {f.name}"}
+
+
+def _act_account_delete(body, accts):
+    # 删账号：配置文件 + 死号标记 + 该号 stats + 秒杀会话。
+    # 历史台账（awards/luck/xunbao/xxl 等）保留——那是到账记录，
+    # 删了会丢账；而且它们不参与账号列表，留着不影响界面。
+    f = safe_conf_path(body.get("file"))
+    if f is None or not f.is_file():
+        return {"ok": False, "err": "配置文件不存在"}
+    key = f.stem
+    plat = "BASS" if f.parent.name == "configs_fj" else "qwhdhub"
+
+    # 1) 配置文件
+    try:
+        f.unlink()
+    except OSError as e:
+        return {"ok": False, "err": f"删除配置文件失败：{e}"}
+
+    # 2) 死号标记（key 口径与 run_all._dead_key 一致）
+    try:
+        def _drop_dead(d):
+            d.pop(f"{f.parent.name}/{f.name}", None)
+        update_json(_data_dir() / "dead_tokens.json", _drop_dead, default={})
+    except Exception:
+        pass
+
+    # 3) stats：平台前缀 + 无前缀两种都清
+    try:
+        def _drop_stats(d):
+            for k in (stats_key(plat, key), stats_key("qwhdhub", key),
+                      stats_key("BASS", key), key):
+                d.pop(k, None)
+        update_json(_data_dir() / "stats.json", _drop_stats, default={})
+    except Exception:
+        pass
+
+    # 4) 秒杀会话（按尾号命名）
+    try:
+        sess = _data_dir() / f"seckill_session_{key}.json"
+        if sess.is_file():
+            sess.unlink()
+    except Exception:
+        pass
+
+    # 5) 全国签到专属的旁路状态：jwt 缓存 / 「需要新 HAR」名单。
+    #    福建（BASS）配置不产生这些文件，且同尾号的全国账号可能还在，只在删全国账号时清。
+    if plat == "qwhdhub":
+        for extra in (BASE / f".cmcc_jwt_cache_{key}.json",):
+            try:
+                extra.unlink(missing_ok=True)
+            except OSError as e:
+                _swallow("account_delete.extra", e)
+        try:
+            def _drop_need(d):
+                accs = d.get("accounts")
+                if isinstance(accs, list):
+                    d["accounts"] = [a for a in accs if not str(a).endswith(key)]
+                    if not d["accounts"]:
+                        d["needed"] = False
+            update_json(_data_dir() / "mail_need.json", _drop_need, default={})
+        except Exception as e:
+            _swallow("account_delete.mail_need", e)
+
+    # 6) 按账号尾号分键的「当前状态」快照（不是到账台账）：总览/活动页会逐号读它们，
+    #    留着已删号会冒出陈旧的提醒（如福袋待领）。福建号 → daily/flowbank，全国号 → luck。
+    snap = ("daily_state.json", "flowbank_state.json") if plat == "BASS" else ("luck_state.json",)
+    for name in snap:
+        try:
+            update_json(_data_dir() / name, lambda d: d.pop(key, None), default={})
+        except Exception as e:
+            _swallow("account_delete.snapshot", e)
+
+    return {"ok": True, "msg": f"已删除账号 {f.name}（历史到账台账保留）"}
+
+
+def _act_settings_save(body, accts):
+    # 「设置一次、长期生效」：推送方式等全局项，存到 gui_data/settings.json
+    b = body.get("push") or {}
+    bark = str(b.get("bark_url") or "").strip()
+    sc = str(b.get("serverchan_sendkey") or "").strip()
+    pp = str(b.get("pushplus_token") or "").strip()
+    err = _check_bark_url(bark)
+    if err:
+        return {"ok": False, "err": err}
+    if sc and not re.fullmatch(r"[0-9A-Za-z]+", sc):
+        return {"ok": False, "err": "SendKey 只能含字母和数字"}
+    if pp and not pushplus_token_ok(pp):
+        return {"ok": False, "err": "PushPlus Token 格式不对（应为 32 位十六进制）"}
+    save_global_settings({
+        "bark_url": bark,
+        "serverchan_sendkey": sc,
+        "pushplus_token": pp,
+    })
+    return {"ok": True, "msg": "已保存全局设置"}
+
+
+def _act_mail_save(body, accts):
+    # Gmail 收 HAR：授权码单独存 gui_data/mail_settings.json，不进 git
+    m = body.get("mail") or {}
+    old = _load_json_safe(_data_dir() / "mail_settings.json") or {}
+    pwd = str(m.get("password") or "").strip()
+    cfg = {
+        "enabled": bool(m.get("enabled", old.get("enabled", False))),
+        "provider": str(m.get("provider") or "qq").strip().lower(),
+        "host": str(m.get("host") or "imap.qq.com").strip(),
+        "port": int(m.get("port") or 993),
+        "user": str(m.get("user") or "").strip(),
+        "password": pwd or str(old.get("password") or ""),
+        "sender": str(m.get("sender") or "").strip(),
+        "subject_keyword": str(m.get("subject_keyword") or "HAR").strip(),
+    }
+    if cfg["enabled"] and (not cfg["user"] or not cfg["password"]):
+        return {"ok": False, "err": "启用收件前要填邮箱地址和应用专用密码"}
+    atomic_write_json(_data_dir() / "mail_settings.json", cfg, indent=1)
+    return {"ok": True, "msg": "邮箱收件设置已保存"}
+
+
+def _act_mail_test(body, accts):
+    # 不能在冻结版里再拉一个 exe 子进程：onefile 解压一次就要几十秒，
+    # 60 秒超时会误报「测试失败」。直接在当前进程加载模块测连通。
+    try:
+        spec = importlib.util.spec_from_file_location("mail_watch", BASE / "mail_watch.py")
+        mw = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mw)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = mw.test_connection(mw.conf())
+        text = buf.getvalue().strip()[-600:]
+        return ({"ok": rc == 0, "msg": text} if rc == 0
+                else {"ok": False, "err": text})
+    except Exception as e:
+        return {"ok": False, "err": f"测试失败：{e}"}
+
+
+def _act_notify_report(body, accts):
+    # 推送「今日战报」：当天到手的东西按账号分组，带流量/话费合计
+    from common import daily_report as _report
+    title, body_txt = _report()
+    return _push_global(title, body_txt, "已推送今日战报，看看手机有没有收到")
+
+
+def _act_notify_test(body, accts):
+    # 发一条测试推送，验证通道是否通
+    return _push_global(
+        "中国移动签到 · 测试推送",
+        "这是一条测试消息。收到即说明推送通道正常。",
+        "已发送测试推送，看看手机有没有收到",
+    )
+
+
+def _act_policy_save(body, accts):
+    # 「设置一次、长期生效」：喂养/领奖策略存盘，定时任务每轮读它执行
+    b = body.get("bass") or {}
+    try:
+        feed = int(b.get("feed") or 0)
+        hour = int(b.get("feed_hour") if b.get("feed_hour") is not None else 12)
+    except Exception:
+        return {"ok": False, "err": "喂养轮数/小时必须是数字"}
+    if not 0 <= feed <= 50:
+        return {"ok": False, "err": "喂养轮数应在 0~50（每轮 250 饲料）"}
+    if not 0 <= hour <= 23:
+        return {"ok": False, "err": "喂养小时应在 0~23"}
+    full = str(b.get("on_stage_full") or "stop")
+    if full not in ("stop", "claim", "continue"):
+        return {"ok": False, "err": "阶段满处理只能是 stop / claim / continue"}
+    prize = str(b.get("prize") or "fee")
+    if prize not in ("fee", "flow", "discount"):
+        return {"ok": False, "err": "奖品档位只能是 fee / flow / discount"}
+    patch = {"bass": {
+        "feed": feed, "feed_hour": hour, "on_stage_full": full, "prize": prize,
+        "feed_all": bool(b.get("feed_all")),
+        "tasks": bool(b.get("tasks")), "fb_tasks": bool(b.get("fb_tasks")),
+    }}
+    # 转盘免费次数当天清零，默认开；界面勾掉才不自动抽
+    patch["luck"] = bool(body.get("luck", True))
+    # 抽之前顺手把「加抽奖次数」的任务做掉（4 个任务 ≈ 2 次机会）
+    patch["luck_tasks"] = bool(body.get("luck_tasks", True))
+    # 寻宝骰子同样当天作废；任务上报只涉及「参与天天大转盘」这类真做过的
+    old_pol = load_policy()
+    patch["xunbao"] = bool(body.get("xunbao", True))
+    patch["coupon_world"] = bool(body.get("coupon_world", True))
+    patch["xunbao_tasks"] = bool(body.get("xunbao_tasks", old_pol.get("xunbao_tasks", True)))
+    patch["xunbao_mutual"] = bool(body.get("xunbao_mutual", old_pol.get("xunbao_mutual", True)))
+    xxl = body.get("xxl")
+    if isinstance(xxl, dict):
+        try:
+            star_raw = xxl.get("star")
+            star_val = 3 if star_raw is None or str(star_raw).strip() == "" else int(star_raw)
+            patch["xxl"] = {
+                "level": max(1, int(xxl.get("level") or 49)),
+                "star": min(3, max(0, star_val)),
+                "times": min(20, max(1, int(xxl.get("times") or 5))),
+                "gap": min(120, max(5, int(xxl.get("gap") or 12))),
+                # 做金币任务 → 200 金币换 1 点体力，避免卡在「没体力」不动关卡
+                "tasks": bool(xxl.get("tasks", True)),
+            }
+        except Exception:
+            return {"ok": False, "err": "消消乐参数必须是数字"}
+    sk = body.get("seckill")
+    if isinstance(sk, dict):
+        at = str(sk.get("at") or "").strip()
         if at and not re.fullmatch(r"\d{1,2}:\d{2}(:\d{2})?", at):
             return {"ok": False, "err": "开抢时刻格式应为 HH:MM[:SS]"}
-        cmd = py("cmcc_seckill.py", "--config", str(f))
-        if body.get("dry"):
-            cmd.append("--dry-run")
-        elif body.get("once"):
-            cmd.append("--once")
-        elif at:
-            cmd += ["--at", at]
-        return _start(f"秒杀抢券 · {f.stem}", cmd,
-                      parser=(parse_seckill_output, stats_key("qwhdhub", f.stem)))
+        patch["seckill"] = {"at": at}
+    merged = save_policy(patch)
+    return {"ok": True, "policy": merged,
+            "msg": "策略已保存，定时任务下一轮就按这个执行"}
 
-    if act == "games_run":
-        f = safe_conf_path(body.get("file"))
-        if f is None or not f.is_file():
-            return {"ok": False, "err": "配置文件非法或不存在"}
-        cmd = py("cmcc_sign.py", "--config", str(f), "--games")
-        if body.get("dry"):
-            cmd.append("--dry-run")
-        elif body.get("tasks"):
-            cmd.append("--tasks")
-        return _start(f"拓展活动 · {f.stem}", cmd)
 
-    if act == "xxl_run":
-        f = safe_conf_path(body.get("file"))
-        if f is None or not f.is_file():
-            return {"ok": False, "err": "配置文件非法或不存在"}
-        pol = load_policy().get("xxl") or {}
-        cmd = py("cmcc_xiaoxiaole.py", "--config", str(f))
-        # 「探测关卡」按钮也走只读：脚本的 dry-run 会打印真实关卡，绝不能真开局
-        if body.get("dry") or body.get("detect"):
-            cmd.append("--dry-run")
-        else:
-            # 前端现在从「设置 → 自动策略」读参数，传过来的是数字，
-            # subprocess 只接受字符串，这里统一转一道，否则会报
-            # 「expected str, bytes or os.PathLike object, not int」
-            cmd += ["--level", str(body.get("level", pol.get("level", 49))),
-                    "--star", str(body.get("star", pol.get("star", 3))),
-                    "--times", str(body.get("times", pol.get("times", 5))),
-                    "--gap", str(body.get("gap", pol.get("gap", 12)))]
-            if pol.get("tasks"):
-                cmd.append("--tasks")
-        return _start("消消乐", cmd)
+def _act_sched_query(body, accts):
+    names = ",".join(f"'{n}'" for n in SCHED_TASKS)
+    ps = ("foreach($n in @(" + names + ")){"
+          "$t=Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue;"
+          "if($t){$i=Get-ScheduledTaskInfo -TaskName $n;"
+          "Write-Host ($n+'  状态='+$t.State+'  下次='+$i.NextRunTime+'  上次结果='+$i.LastTaskResult)}"
+          "else{Write-Host ($n+'  未注册')}}")
+    return _start("查询计划任务", ["powershell", "-NoProfile", "-Command", ps], need_py=False)
 
-    if act == "xxl_all":
-        # 多账号并行：走 run_all 的 ThreadPoolExecutor（每号一个子进程），
-        # 顺序是 抽奖 → 消消乐 → 寻宝，所以消消乐做完能顺手把「参与消消乐」
-        # 换来的骰子投掉。单号一局、同号不会重复开。
-        times = body.get("times") or (load_policy().get("xxl") or {}).get("times", 5)
-        cmd = py("run_all.py", "--platform", "none", "--xxl",
-                 "--xxl-times", str(times), "--xunbao", "--xunbao-tasks")
-        if body.get("dry"):
-            cmd.append("--dry-run")
-        return _start("消消乐（全部账号并行，含寻宝）", cmd)
 
-    # ---- token 管理 ----
-    if act == "har_import":
-        har = body.get("har")
-        if har:
-            return _import_har_text(har, key=body.get("key"))
+def _act_sched_reg(body, accts):
+    # 隐藏启动：无窗口 pythonw + run_hidden.py，避免任务跑起来时闪黑窗口
+    pyw = _pythonw()
+    if not pyw:
+        return {"ok": False, "err": _NO_PYW_ERR}
+    launcher = str(BASE / "run_hidden.py")
+    kind = body.get("kind", "sign")
+    t = str(body.get("time") or "11:45").strip()
+    # t 会插进单引号 PowerShell 字符串，不校验就能闭合引号注入任意命令
+    if not _valid_hhmm(t):
+        return {"ok": False, "err": "时间格式应为 HH:MM（00:00~23:59）"}
+    if kind not in SCHED_DEF:
+        return {"ok": False, "err": "未知任务类型"}
+    name, ps = _sched_ps(kind, t, pyw, launcher)
+    return _start(f"注册计划任务 {name}", ["powershell", "-NoProfile", "-Command", ps], need_py=False)
+
+
+def _act_sched_apply_all(body, accts):
+    # 一次调用注册全部任务：8 个 Register-ScheduledTask 塞进同一个 PowerShell 会话，
+    # 比在界面上点多次快，也不用逐个等状态刷新。
+    pyw = _pythonw()
+    if not pyw:
+        return {"ok": False, "err": _NO_PYW_ERR}
+    launcher = str(BASE / "run_hidden.py")
+    plan = body.get("plan") or [[k, t] for k, t in SCHED_PLAN]
+    if not isinstance(plan, list) or not plan:
+        return {"ok": False, "err": "方案为空"}
+    parts, names = [], []
+    for item in plan:
         try:
-            import har_import as HI
-        except Exception as e:
-            return {"ok": False, "err": f"har_import 模块不可用：{e}"}
-        try:
-            d = body.get("dir") or None
-            if d is not None:
-                dp = Path(str(d)).resolve()
-                root = BASE.resolve()
-                if dp != root and root not in dp.parents:
-                    return {"ok": False, "err": "扫描目录必须在项目内"}
-            if body.get("latest"):
-                # 只处理最新的一份，避免旧 HAR 里的过期票据覆盖新的
-                from common import find_har_files
-                cands = find_har_files()
-                if not cands:
-                    return {"ok": False, "err": "没找到 HAR 文件（已查：项目目录 / 下载 / 微信接收目录）"}
-                newest = cands[0]
-                text = newest.read_text(encoding="utf-8", errors="ignore")
-                rep = [f"—— {newest.name}（{newest.stat().st_size // 1048576}MB）——"] + HI.apply(
-                    text, key=(body.get("key") or None), source_path=newest)
-                used = 1
-            else:
-                rep, used = HI.scan_dir(d)
+            kind, t = item[0], str(item[1])
         except Exception:
-            rep, used = ["✗ HAR 读取或导入失败"], 0
-        return _finish_har_import(HI, rep, used)
-
-    if act == "bass_token_save":
-        f = safe_conf_path(body.get("file"))
-        if f is None or f.parent.name != "configs_fj" or not f.is_file():
-            return {"ok": False, "err": "配置文件不存在或不在 configs_fj 下"}
-        cfg = load_json(f) or {}
-        tok = str(body.get("token", "")).strip()
-        if tok.startswith("Bearer "):
-            tok = tok[7:].strip()
-        cfg["bearer_token"] = tok
-        if body.get("phone"):
-            cfg["phone"] = str(body["phone"]).strip()
-        atomic_write_json(f, cfg, indent=2)
-        update_stats(stats_key("BASS", f.stem), token_bass="filled" if tok else "empty")
-        return {"ok": True, "msg": f"已保存 {f.name}（token {len(tok)} 字符）"}
-
-    if act == "bass_token_new":
-        return _new_account("BASS", body.get("name", ""), body.get("phone", ""))
-
-    if act == "account_new":
-        return _new_account(body.get("plat", ""), body.get("name", ""), body.get("phone", ""))
-
-    if act == "account_save":
-        # 手机号 / 失败推送 / 备注：原先只能手改 JSON，界面上没有入口
-        f = safe_conf_path(body.get("file"))
-        if f is None or not f.is_file():
-            return {"ok": False, "err": "配置文件不存在"}
-        cfg = load_json(f) or {}
-        phone = str(body.get("phone") or "").strip()
-        if phone and not re.fullmatch(r"1[3-9]\d{9}", phone):
-            return {"ok": False, "err": "手机号应为 11 位数字（1 开头）"}
-        if phone:
-            cfg["phone"] = phone
-        for field in ("bark_url", "serverchan_sendkey", "pushplus_token"):
-            if field not in body:
-                continue
-            v = str(body.get(field) or "").strip()
-            if v and field == "bark_url":
-                err = _check_bark_url(v)
-                if err:
-                    return {"ok": False, "err": err}
-            if v and field == "serverchan_sendkey" and not re.fullmatch(r"[0-9A-Za-z]+", v):
-                return {"ok": False, "err": "SendKey 只能含字母和数字"}
-            if v and field == "pushplus_token" and not pushplus_token_ok(v):
-                return {"ok": False, "err": "PushPlus Token 格式不对（应为 32 位十六进制）"}
-            cfg[field] = v
-        if "note" in body:
-            cfg["note"] = str(body.get("note") or "")[:200]
-        atomic_write_json(f, cfg, indent=2)
-        return {"ok": True, "msg": f"已保存 {f.name}"}
-
-    if act == "account_delete":
-        # 删账号：配置文件 + 死号标记 + 该号 stats + 秒杀会话。
-        # 历史台账（awards/luck/xunbao/xxl 等）保留——那是到账记录，
-        # 删了会丢账；而且它们不参与账号列表，留着不影响界面。
-        f = safe_conf_path(body.get("file"))
-        if f is None or not f.is_file():
-            return {"ok": False, "err": "配置文件不存在"}
-        key = f.stem
-        plat = "BASS" if f.parent.name == "configs_fj" else "qwhdhub"
-
-        # 1) 配置文件
-        try:
-            f.unlink()
-        except OSError as e:
-            return {"ok": False, "err": f"删除配置文件失败：{e}"}
-
-        # 2) 死号标记（key 口径与 run_all._dead_key 一致）
-        try:
-            def _drop_dead(d):
-                d.pop(f"{f.parent.name}/{f.name}", None)
-            update_json(_data_dir() / "dead_tokens.json", _drop_dead, default={})
-        except Exception:
-            pass
-
-        # 3) stats：平台前缀 + 无前缀两种都清
-        try:
-            def _drop_stats(d):
-                for k in (stats_key(plat, key), stats_key("qwhdhub", key),
-                          stats_key("BASS", key), key):
-                    d.pop(k, None)
-            update_json(_data_dir() / "stats.json", _drop_stats, default={})
-        except Exception:
-            pass
-
-        # 4) 秒杀会话（按尾号命名）
-        try:
-            sess = _data_dir() / f"seckill_session_{key}.json"
-            if sess.is_file():
-                sess.unlink()
-        except Exception:
-            pass
-
-        # 5) 全国签到专属的旁路状态：jwt 缓存 / 「需要新 HAR」名单。
-        #    福建（BASS）配置不产生这些文件，且同尾号的全国账号可能还在，只在删全国账号时清。
-        if plat == "qwhdhub":
-            for extra in (BASE / f".cmcc_jwt_cache_{key}.json",):
-                try:
-                    extra.unlink(missing_ok=True)
-                except OSError as e:
-                    _swallow("account_delete.extra", e)
-            try:
-                def _drop_need(d):
-                    accs = d.get("accounts")
-                    if isinstance(accs, list):
-                        d["accounts"] = [a for a in accs if not str(a).endswith(key)]
-                        if not d["accounts"]:
-                            d["needed"] = False
-                update_json(_data_dir() / "mail_need.json", _drop_need, default={})
-            except Exception as e:
-                _swallow("account_delete.mail_need", e)
-
-        # 6) 按账号尾号分键的「当前状态」快照（不是到账台账）：总览/活动页会逐号读它们，
-        #    留着已删号会冒出陈旧的提醒（如福袋待领）。福建号 → daily/flowbank，全国号 → luck。
-        snap = ("daily_state.json", "flowbank_state.json") if plat == "BASS" else ("luck_state.json",)
-        for name in snap:
-            try:
-                update_json(_data_dir() / name, lambda d: d.pop(key, None), default={})
-            except Exception as e:
-                _swallow("account_delete.snapshot", e)
-
-        return {"ok": True, "msg": f"已删除账号 {f.name}（历史到账台账保留）"}
-
-    if act == "settings_save":
-        # 「设置一次、长期生效」：推送方式等全局项，存到 gui_data/settings.json
-        b = body.get("push") or {}
-        bark = str(b.get("bark_url") or "").strip()
-        sc = str(b.get("serverchan_sendkey") or "").strip()
-        pp = str(b.get("pushplus_token") or "").strip()
-        err = _check_bark_url(bark)
-        if err:
-            return {"ok": False, "err": err}
-        if sc and not re.fullmatch(r"[0-9A-Za-z]+", sc):
-            return {"ok": False, "err": "SendKey 只能含字母和数字"}
-        if pp and not pushplus_token_ok(pp):
-            return {"ok": False, "err": "PushPlus Token 格式不对（应为 32 位十六进制）"}
-        save_global_settings({
-            "bark_url": bark,
-            "serverchan_sendkey": sc,
-            "pushplus_token": pp,
-        })
-        return {"ok": True, "msg": "已保存全局设置"}
-
-    if act == "mail_save":
-        # Gmail 收 HAR：授权码单独存 gui_data/mail_settings.json，不进 git
-        m = body.get("mail") or {}
-        old = _load_json_safe(_data_dir() / "mail_settings.json") or {}
-        pwd = str(m.get("password") or "").strip()
-        cfg = {
-            "enabled": bool(m.get("enabled", old.get("enabled", False))),
-            "provider": str(m.get("provider") or "qq").strip().lower(),
-            "host": str(m.get("host") or "imap.qq.com").strip(),
-            "port": int(m.get("port") or 993),
-            "user": str(m.get("user") or "").strip(),
-            "password": pwd or str(old.get("password") or ""),
-            "sender": str(m.get("sender") or "").strip(),
-            "subject_keyword": str(m.get("subject_keyword") or "HAR").strip(),
-        }
-        if cfg["enabled"] and (not cfg["user"] or not cfg["password"]):
-            return {"ok": False, "err": "启用收件前要填邮箱地址和应用专用密码"}
-        atomic_write_json(_data_dir() / "mail_settings.json", cfg, indent=1)
-        return {"ok": True, "msg": "邮箱收件设置已保存"}
-
-    if act == "mail_test":
-        # 不能在冻结版里再拉一个 exe 子进程：onefile 解压一次就要几十秒，
-        # 60 秒超时会误报「测试失败」。直接在当前进程加载模块测连通。
-        try:
-            spec = importlib.util.spec_from_file_location("mail_watch", BASE / "mail_watch.py")
-            mw = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(mw)
-            buf = io.StringIO()
-            with contextlib.redirect_stdout(buf):
-                rc = mw.test_connection(mw.conf())
-            text = buf.getvalue().strip()[-600:]
-            return ({"ok": rc == 0, "msg": text} if rc == 0
-                    else {"ok": False, "err": text})
-        except Exception as e:
-            return {"ok": False, "err": f"测试失败：{e}"}
-
-    if act == "notify_report":
-        # 推送「今日战报」：当天到手的东西按账号分组，带流量/话费合计
-        from common import daily_report as _report
-        title, body_txt = _report()
-        return _push_global(title, body_txt, "已推送今日战报，看看手机有没有收到")
-
-    if act == "notify_test":
-        # 发一条测试推送，验证通道是否通
-        return _push_global(
-            "中国移动签到 · 测试推送",
-            "这是一条测试消息。收到即说明推送通道正常。",
-            "已发送测试推送，看看手机有没有收到",
-        )
-
-    # ---- 定时任务 ----
-    if act == "policy_save":
-        # 「设置一次、长期生效」：喂养/领奖策略存盘，定时任务每轮读它执行
-        b = body.get("bass") or {}
-        try:
-            feed = int(b.get("feed") or 0)
-            hour = int(b.get("feed_hour") if b.get("feed_hour") is not None else 12)
-        except Exception:
-            return {"ok": False, "err": "喂养轮数/小时必须是数字"}
-        if not 0 <= feed <= 50:
-            return {"ok": False, "err": "喂养轮数应在 0~50（每轮 250 饲料）"}
-        if not 0 <= hour <= 23:
-            return {"ok": False, "err": "喂养小时应在 0~23"}
-        full = str(b.get("on_stage_full") or "stop")
-        if full not in ("stop", "claim", "continue"):
-            return {"ok": False, "err": "阶段满处理只能是 stop / claim / continue"}
-        prize = str(b.get("prize") or "fee")
-        if prize not in ("fee", "flow", "discount"):
-            return {"ok": False, "err": "奖品档位只能是 fee / flow / discount"}
-        patch = {"bass": {
-            "feed": feed, "feed_hour": hour, "on_stage_full": full, "prize": prize,
-            "feed_all": bool(b.get("feed_all")),
-            "tasks": bool(b.get("tasks")), "fb_tasks": bool(b.get("fb_tasks")),
-        }}
-        # 转盘免费次数当天清零，默认开；界面勾掉才不自动抽
-        patch["luck"] = bool(body.get("luck", True))
-        # 抽之前顺手把「加抽奖次数」的任务做掉（4 个任务 ≈ 2 次机会）
-        patch["luck_tasks"] = bool(body.get("luck_tasks", True))
-        # 寻宝骰子同样当天作废；任务上报只涉及「参与天天大转盘」这类真做过的
-        old_pol = load_policy()
-        patch["xunbao"] = bool(body.get("xunbao", True))
-        patch["coupon_world"] = bool(body.get("coupon_world", True))
-        patch["xunbao_tasks"] = bool(body.get("xunbao_tasks", old_pol.get("xunbao_tasks", True)))
-        patch["xunbao_mutual"] = bool(body.get("xunbao_mutual", old_pol.get("xunbao_mutual", True)))
-        xxl = body.get("xxl")
-        if isinstance(xxl, dict):
-            try:
-                star_raw = xxl.get("star")
-                star_val = 3 if star_raw is None or str(star_raw).strip() == "" else int(star_raw)
-                patch["xxl"] = {
-                    "level": max(1, int(xxl.get("level") or 49)),
-                    "star": min(3, max(0, star_val)),
-                    "times": min(20, max(1, int(xxl.get("times") or 5))),
-                    "gap": min(120, max(5, int(xxl.get("gap") or 12))),
-                    # 做金币任务 → 200 金币换 1 点体力，避免卡在「没体力」不动关卡
-                    "tasks": bool(xxl.get("tasks", True)),
-                }
-            except Exception:
-                return {"ok": False, "err": "消消乐参数必须是数字"}
-        sk = body.get("seckill")
-        if isinstance(sk, dict):
-            at = str(sk.get("at") or "").strip()
-            if at and not re.fullmatch(r"\d{1,2}:\d{2}(:\d{2})?", at):
-                return {"ok": False, "err": "开抢时刻格式应为 HH:MM[:SS]"}
-            patch["seckill"] = {"at": at}
-        merged = save_policy(patch)
-        return {"ok": True, "policy": merged,
-                "msg": "策略已保存，定时任务下一轮就按这个执行"}
-
-    if act == "sched_query":
-        names = ",".join(f"'{n}'" for n in SCHED_TASKS)
-        ps = ("foreach($n in @(" + names + ")){"
-              "$t=Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue;"
-              "if($t){$i=Get-ScheduledTaskInfo -TaskName $n;"
-              "Write-Host ($n+'  状态='+$t.State+'  下次='+$i.NextRunTime+'  上次结果='+$i.LastTaskResult)}"
-              "else{Write-Host ($n+'  未注册')}}")
-        return _start("查询计划任务", ["powershell", "-NoProfile", "-Command", ps], need_py=False)
-    if act == "sched_reg":
-        # 隐藏启动：无窗口 pythonw + run_hidden.py，避免任务跑起来时闪黑窗口
-        pyw = _pythonw()
-        if not pyw:
-            return {"ok": False, "err": _NO_PYW_ERR}
-        launcher = str(BASE / "run_hidden.py")
-        kind = body.get("kind", "sign")
-        t = str(body.get("time") or "11:45").strip()
-        # t 会插进单引号 PowerShell 字符串，不校验就能闭合引号注入任意命令
-        if not _valid_hhmm(t):
-            return {"ok": False, "err": "时间格式应为 HH:MM（00:00~23:59）"}
+            return {"ok": False, "err": "方案格式应为 [[类型, 时刻], ...]"}
         if kind not in SCHED_DEF:
-            return {"ok": False, "err": "未知任务类型"}
+            return {"ok": False, "err": f"未知任务类型 {kind}"}
+        if not _valid_hhmm(t):
+            return {"ok": False, "err": f"{kind} 的时刻格式应为 HH:MM（00:00~23:59）"}
         name, ps = _sched_ps(kind, t, pyw, launcher)
-        return _start(f"注册计划任务 {name}", ["powershell", "-NoProfile", "-Command", ps], need_py=False)
+        parts.append(ps)
+        names.append(f"{SCHED_CN.get(kind, name)} {t}")
+    with _SCHED_LOCK:
+        _SCHED_CACHE["at"] = 0.0
+    r = _start("一键配置全部计划任务",
+               ["powershell", "-NoProfile", "-Command", "\n".join(parts)], need_py=False)
+    if r.get("ok"):
+        r["msg"] = f"正在配置 {len(parts)} 个任务：{'、'.join(names)}"
+    return r
 
-    if act == "sched_apply_all":
-        # 一次调用注册全部任务：8 个 Register-ScheduledTask 塞进同一个 PowerShell 会话，
-        # 比在界面上点多次快，也不用逐个等状态刷新。
-        pyw = _pythonw()
-        if not pyw:
-            return {"ok": False, "err": _NO_PYW_ERR}
-        launcher = str(BASE / "run_hidden.py")
-        plan = body.get("plan") or [[k, t] for k, t in SCHED_PLAN]
-        if not isinstance(plan, list) or not plan:
-            return {"ok": False, "err": "方案为空"}
-        parts, names = [], []
-        for item in plan:
-            try:
-                kind, t = item[0], str(item[1])
-            except Exception:
-                return {"ok": False, "err": "方案格式应为 [[类型, 时刻], ...]"}
-            if kind not in SCHED_DEF:
-                return {"ok": False, "err": f"未知任务类型 {kind}"}
-            if not _valid_hhmm(t):
-                return {"ok": False, "err": f"{kind} 的时刻格式应为 HH:MM（00:00~23:59）"}
-            name, ps = _sched_ps(kind, t, pyw, launcher)
-            parts.append(ps)
-            names.append(f"{SCHED_CN.get(kind, name)} {t}")
-        with _SCHED_LOCK:
-            _SCHED_CACHE["at"] = 0.0
-        r = _start("一键配置全部计划任务",
-                   ["powershell", "-NoProfile", "-Command", "\n".join(parts)], need_py=False)
-        if r.get("ok"):
-            r["msg"] = f"正在配置 {len(parts)} 个任务：{'、'.join(names)}"
-        return r
 
-    if act == "sched_unreg_all":
-        names = ",".join(f"'{v[0]}'" for v in SCHED_DEF.values())
-        ps = (f"foreach($n in @({names})){{"
-              "Unregister-ScheduledTask -TaskName $n -Confirm:$false -ErrorAction SilentlyContinue};"
-              "Write-Host '全部计划任务已注销'")
-        with _SCHED_LOCK:
-            _SCHED_CACHE["at"] = 0.0
-        return _start("注销全部计划任务", ["powershell", "-NoProfile", "-Command", ps], need_py=False)
+def _act_sched_unreg_all(body, accts):
+    names = ",".join(f"'{v[0]}'" for v in SCHED_DEF.values())
+    ps = (f"foreach($n in @({names})){{"
+          "Unregister-ScheduledTask -TaskName $n -Confirm:$false -ErrorAction SilentlyContinue};"
+          "Write-Host '全部计划任务已注销'")
+    with _SCHED_LOCK:
+        _SCHED_CACHE["at"] = 0.0
+    return _start("注销全部计划任务", ["powershell", "-NoProfile", "-Command", ps], need_py=False)
 
-    if act == "sched_refresh":
-        # 清缓存后同步重读一次，直接把结果回给前端（注册/注销是异步跑的，
-        # 前端等两秒再调这个，就能立刻看到新状态）
-        with _SCHED_LOCK:
-            _SCHED_CACHE["at"] = 0.0
-        return {"ok": True, "sched": _sched_state(ttl=0.0)}
 
-    if act == "sched_unreg":
-        name = body.get("name", "")
-        if name not in SCHED_TASKS:
-            return {"ok": False, "err": "非法任务名"}
-        ps = f"Unregister-ScheduledTask -TaskName '{name}' -Confirm:$false; Write-Host '{name} 已注销'"
-        return _start(f"注销计划任务 {name}", ["powershell", "-NoProfile", "-Command", ps], need_py=False)
+def _act_sched_refresh(body, accts):
+    # 清缓存后同步重读一次，直接把结果回给前端（注册/注销是异步跑的，
+    # 前端等两秒再调这个，就能立刻看到新状态）
+    with _SCHED_LOCK:
+        _SCHED_CACHE["at"] = 0.0
+    return {"ok": True, "sched": _sched_state(ttl=0.0)}
 
-    if act == "stop":
-        if not RUNNER.running:
-            return {"ok": True, "msg": "当前没有正在运行的任务"}
-        label = RUNNER.label
-        RUNNER.kill()
-        return {"ok": True, "msg": f"已请求停止「{label}」"}
 
-    return {"ok": False, "err": f"未知动作 {act}"}
+def _act_sched_unreg(body, accts):
+    name = body.get("name", "")
+    if name not in SCHED_TASKS:
+        return {"ok": False, "err": "非法任务名"}
+    ps = f"Unregister-ScheduledTask -TaskName '{name}' -Confirm:$false; Write-Host '{name} 已注销'"
+    return _start(f"注销计划任务 {name}", ["powershell", "-NoProfile", "-Command", ps], need_py=False)
+
+
+def _act_stop(body, accts):
+    if not RUNNER.running:
+        return {"ok": True, "msg": "当前没有正在运行的任务"}
+    label = RUNNER.label
+    RUNNER.kill()
+    return {"ok": True, "msg": f"已请求停止「{label}」"}
+
+
+_ACTIONS = {
+    "refresh_status": _act_refresh_status,
+    "run_all": _act_run_all,
+    "voucher_run": _act_voucher_run,
+    "qwhd_run": _act_qwhd_run,
+    "bass_run": _act_bass_run,
+    "bass_probe": _act_bass_probe,
+    "luck_run": _act_luck_run,
+    "xunbao_run": _act_xunbao_run,
+    "seckill_run": _act_seckill_run,
+    "games_run": _act_games_run,
+    "xxl_run": _act_xxl_run,
+    "xxl_all": _act_xxl_all,
+    "har_import": _act_har_import,
+    "bass_token_save": _act_bass_token_save,
+    "bass_token_new": _act_bass_token_new,
+    "account_new": _act_account_new,
+    "account_save": _act_account_save,
+    "account_delete": _act_account_delete,
+    "settings_save": _act_settings_save,
+    "mail_save": _act_mail_save,
+    "mail_test": _act_mail_test,
+    "notify_report": _act_notify_report,
+    "notify_test": _act_notify_test,
+    "policy_save": _act_policy_save,
+    "sched_query": _act_sched_query,
+    "sched_reg": _act_sched_reg,
+    "sched_apply_all": _act_sched_apply_all,
+    "sched_unreg_all": _act_sched_unreg_all,
+    "sched_refresh": _act_sched_refresh,
+    "sched_unreg": _act_sched_unreg,
+    "stop": _act_stop,
+}
+
+
+def do_action(body: dict):
+    act = body.get("action", "")
+    fn = _ACTIONS.get(act)
+    if fn is None:
+        return {"ok": False, "err": f"未知动作 {act}"}
+    accts = scan_accounts()
+    return fn(body, accts)
 
 
 # ======================================================================
