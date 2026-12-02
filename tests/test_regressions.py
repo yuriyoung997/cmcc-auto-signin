@@ -35,7 +35,6 @@ import common
 import cmcc_fj
 import dashboard
 import har_import
-import probe_token_life as PT
 import run_all
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -524,99 +523,6 @@ class TestSessionExpiry(unittest.TestCase):
 
 
 # ======================================================================
-# 票据寿命探测
-# ======================================================================
-
-class TestTokenLifeProbe(unittest.TestCase):
-    def test_mark_issued_only_touches_matching_account(self):
-        """给一个号导入 HAR 不能清空另一个号的样本、写上本号的签发时刻。"""
-        with tempfile.TemporaryDirectory() as tmp:
-            d = Path(tmp)
-            a, b = d / "1234.json", d / "5678.json"
-            for p, ph in ((a, "13800001234"), (b, "13900005678")):
-                p.write_text(json.dumps({"phone": ph, "state": "expired",
-                                         "samples": [{"at": "x", "ok": False}]}),
-                             encoding="utf-8")
-            with mock.patch.object(PT, "OUT_DIR", d), \
-                 mock.patch.object(PT, "_accounts", lambda: [a, b]):
-                PT.mark_issued("2026-11-20T10:00:00", phone="13800001234")
-            ra = json.loads(a.read_text(encoding="utf-8"))
-            rb = json.loads(b.read_text(encoding="utf-8"))
-            self.assertEqual(ra["state"], "unknown")
-            self.assertEqual(ra["samples"], [])
-            self.assertEqual(ra["issued_at"], "2026-11-20T10:00:00")
-            self.assertEqual(rb["state"], "expired")
-            self.assertEqual(len(rb["samples"]), 1)
-            self.assertNotIn("issued_at", rb)
-
-    def test_network_error_is_not_expiry(self):
-        with mock.patch.object(PT.CS, "exchange_session",
-                               side_effect=RuntimeError("网络异常: timed out")):
-            self.assertEqual(PT._probe(None)[0], "error")
-        with mock.patch.object(PT.CS, "exchange_session",
-                               side_effect=RuntimeError("登录页未返回 sid，SSO 入口可能已变更")):
-            self.assertEqual(PT._probe(None)[0], "error")
-        with mock.patch.object(PT.CS, "exchange_session",
-                               side_effect=RuntimeError(
-                                   "appTokenLogin 失败: FAILED APP登录状态已过期 —— 请重新抓包")):
-            self.assertEqual(PT._probe(None)[0], "expired")
-        with mock.patch.object(PT.CS, "exchange_session", return_value=None):
-            self.assertEqual(PT._probe(None)[0], "alive")
-
-    def test_error_sample_does_not_poison_conclusion(self):
-        rec = {"issued_at": "2026-11-20T08:00:00", "samples": [
-            {"at": "2026-11-20T08:30:00", "ok": True, "kind": "alive"},
-            {"at": "2026-11-20T08:32:00", "ok": False, "kind": "error"},
-            {"at": "2026-11-20T09:05:00", "ok": False, "kind": "expired"}]}
-        text = PT._conclude(rec)
-        self.assertIn("09:05:00", text)
-        self.assertNotIn("08:32:00", text)
-
-    def test_stale_probe_result_is_downgraded(self):
-        """探针停掉后，文件里那声 alive 只是历史结论，不能一直当「现在有效」。
-
-        11-22 用户看到 4167 显示「凭证有效」以为是活了十几个小时，实际是
-        11-21 23:58 最后一次探测留下的绿标（那次运行 00:31 才结束，之后没再验过）。
-        appToken 实测寿命 90~135 分钟，半小时没新样本就该降级成待复验。
-        """
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            d = root / "token_life"
-            d.mkdir()
-            now = datetime.now()
-            (d / "5678.json").write_text(json.dumps({
-                "phone": "13900005678", "state": "alive",
-                "updated": (now - timedelta(minutes=660)).isoformat(timespec="seconds"),
-                "samples": [{"at": "x", "ok": True, "kind": "alive"}],
-            }), encoding="utf-8")
-            (d / "1234.json").write_text(json.dumps({
-                "phone": "13800001234", "state": "alive",
-                "updated": now.isoformat(timespec="seconds"),
-                "samples": [{"at": "y", "ok": True, "kind": "alive"}],
-            }), encoding="utf-8")
-            # 没有 updated 的旧文件：算不出年龄时保持原判，别整成 stale 吓人
-            (d / "9000.json").write_text(json.dumps({
-                "phone": "13800138000", "state": "expired", "samples": [],
-            }), encoding="utf-8")
-            # 陈旧的 expired 不降级：失效是终态，它正是「该重新抓包」的提示
-            (d / "7777.json").write_text(json.dumps({
-                "phone": "13900005678", "state": "expired",
-                "updated": (now - timedelta(minutes=900)).isoformat(timespec="seconds"),
-                "samples": [{"at": "z", "ok": False, "kind": "expired"}],
-            }), encoding="utf-8")
-            with mock.patch.object(dashboard, "_data_dir", return_value=root):
-                out = {o["key"]: o for o in dashboard._list_token_life()}
-            self.assertEqual(out["5678"]["state"], "stale")
-            self.assertEqual(out["5678"]["raw_state"], "alive")   # 原始结论仍可查
-            self.assertGreater(out["5678"]["age_min"], 600)
-            self.assertEqual(out["1234"]["state"], "alive")
-            self.assertLess(out["1234"]["age_min"], 30)
-            self.assertEqual(out["9000"]["state"], "expired")
-            self.assertIsNone(out["9000"]["age_min"])
-            self.assertEqual(out["7777"]["state"], "expired")
-
-
-# ======================================================================
 # 计划任务触发器
 # ======================================================================
 
@@ -697,25 +603,13 @@ class TestHarImport(unittest.TestCase):
             os.utime(old, (1000000, 1000000))
             os.utime(new, (2000000, 2000000))
             with mock.patch.object(har_import, "BASE", d), \
-                 mock.patch.object(har_import, "_verify_national"), \
-                 mock.patch.object(PT, "OUT_DIR", d / "life"), \
-                 mock.patch.object(PT, "_accounts", lambda: []):
+                 mock.patch.object(har_import, "_verify_national"):
                 lines, used = har_import.scan_dir(d)
             self.assertEqual(used, 2)
             cfg = json.loads((d / "configs" / "1234.json").read_text(encoding="utf-8"))
             self.assertTrue(cfg["app_token"].startswith("JSESSIONID=NEW"), cfg["app_token"])
 
-    def test_mark_issued_receives_phone(self):
-        seen = {}
-        with tempfile.TemporaryDirectory() as tmp:
-            with mock.patch.object(har_import, "BASE", Path(tmp)), \
-                 mock.patch.object(har_import, "_verify_national"), \
-                 mock.patch.object(PT, "mark_issued",
-                                   lambda ts, phone=None: seen.update(ts=ts, phone=phone)):
-                har_import.apply(self._har("JSESSIONID=A; UID=1; ticketID=x",
-                                           "2026-11-20T04:09:25Z"))
-        self.assertEqual(seen["phone"], "13800001234")
-        self.assertEqual(seen["ts"], "2026-11-20T12:09:25")   # UTC → 本地 +8
+
 
 
 # ======================================================================
@@ -753,12 +647,10 @@ class TestVerifiedHarImport(unittest.TestCase):
             old = {"phone": "13800001234", "app_token": "original"}
             target.write_text(json.dumps(old), encoding="utf-8")
             with mock.patch.object(har_import, "BASE", base), \
-                 mock.patch.object(har_import, "_verify_national", side_effect=RuntimeError("已过期")), \
-                 mock.patch.object(PT, "mark_issued") as issued:
+                 mock.patch.object(har_import, "_verify_national", side_effect=RuntimeError("已过期")):
                 lines = har_import.apply(self._har("JSESSIONID=OLD; UID=1; ticketID=x", ""))
             self.assertEqual(json.loads(target.read_text(encoding="utf-8")), old)
             self.assertEqual(har_import.report_outcome(lines), (False, True))
-            issued.assert_not_called()
 
     def test_bass_skips_newer_unusable_candidate(self):
         usable = "12345678-1234-1234-1234-123456789abc"
@@ -838,8 +730,7 @@ class TestHarSourceFileDeletion(unittest.TestCase):
             src.write_text(self._har("JSESSIONID=NEW; UID=1; ticketID=x",
                                      "2026-11-20T04:00:00Z"), encoding="utf-8")
             with mock.patch.object(har_import, "BASE", base), \
-                 mock.patch.object(har_import, "_verify_national"), \
-                 mock.patch.object(PT, "mark_issued"):
+                 mock.patch.object(har_import, "_verify_national"):
                 lines, used = har_import.scan_files([src])
             self.assertFalse(src.exists(), "成功导入后源 HAR 应被删除")
             self.assertTrue(any("已删除抓包文件 capture.har" in line for line in lines), lines)
@@ -876,7 +767,7 @@ class TestHarSourceFileDeletion(unittest.TestCase):
             text = self._har("JSESSIONID=NEW; UID=1; ticketID=x", "2026-11-20T04:00:00Z")
             src.write_text(text, encoding="utf-8")
             with mock.patch.object(har_import, "BASE", base),                  mock.patch.object(har_import, "_verify_national",
-                                   side_effect=RuntimeError("登录失败")),                  mock.patch.object(PT, "mark_issued"):
+                                   side_effect=RuntimeError("登录失败")):
                 lines = har_import.apply(text, source_path=src)
             self.assertTrue(src.exists(), "凭证没写进去时源文件必须保留")
             self.assertIn(har_import.KEPT_HINT, lines)
@@ -892,7 +783,7 @@ class TestHarSourceFileDeletion(unittest.TestCase):
                                      "2026-11-20T04:00:00Z"), encoding="utf-8")
             os.chmod(src, _stat.S_IREAD)
             try:
-                with mock.patch.object(har_import, "BASE", base),                      mock.patch.object(har_import, "_verify_national"),                      mock.patch.object(PT, "mark_issued"):
+                with mock.patch.object(har_import, "BASE", base),                      mock.patch.object(har_import, "_verify_national"):
                     lines = har_import.apply(src.read_text(encoding="utf-8"), source_path=src)
             finally:
                 if src.exists():
@@ -917,7 +808,6 @@ class TestHarSourceFileDeletion(unittest.TestCase):
 
             with mock.patch.object(har_import, "BASE", base), \
                  mock.patch.object(har_import, "_verify_national"), \
-                 mock.patch.object(PT, "mark_issued"), \
                  mock.patch.object(Path, "unlink", fake_unlink):
                 lines = har_import.apply(text, source_path=src)
             self.assertTrue(src.exists())
@@ -1001,9 +891,6 @@ class TestDashboardGuards(unittest.TestCase):
                 "BASS:9999": {"fodder": 100}, "其他号": {"x": 1}}), encoding="utf-8")
             (d / "seckill_session_9999.json").write_text("{}", encoding="utf-8")
             (d / "awards.json").write_text('{"8888": []}', encoding="utf-8")
-            (d / "token_life").mkdir()
-            (d / "token_life" / "9999.json").write_text('{"state": "expired"}', encoding="utf-8")
-            (d / "token_life" / "8888.json").write_text('{"state": "alive"}', encoding="utf-8")
             (root / ".cmcc_jwt_cache_9999.json").write_text("{}", encoding="utf-8")
             (d / "mail_need.json").write_text(_json.dumps(
                 {"needed": True, "accounts": ["...9999"]}), encoding="utf-8")
@@ -1019,9 +906,6 @@ class TestDashboardGuards(unittest.TestCase):
             self.assertEqual(st, {"其他号": {"x": 1}})
             self.assertFalse((d / "seckill_session_9999.json").exists())
             self.assertTrue((d / "awards.json").exists())  # 历史台账保留
-            # 总览「票据已失效」读 token_life：已删账号的探针结果必须一起清，别号的不能动
-            self.assertFalse((d / "token_life" / "9999.json").exists())
-            self.assertTrue((d / "token_life" / "8888.json").exists())
             self.assertFalse((root / ".cmcc_jwt_cache_9999.json").exists())
             need = _json.loads((d / "mail_need.json").read_text(encoding="utf-8"))
             self.assertEqual(need["accounts"], [])
@@ -1340,18 +1224,16 @@ class TestFrozenPathGuards(unittest.TestCase):
                 sys.executable = old_exe
 
     def test_har_import_base_is_app_base(self):
-        """har_import 与 probe_token_life 会被 exe 动态导入，BASE 必须用 app_base()。"""
+        """har_import 会被 exe 动态导入，BASE 必须用 app_base()。"""
         import har_import
-        import probe_token_life
         import common
         self.assertEqual(har_import.BASE.resolve(), common.app_base().resolve())
-        self.assertEqual(probe_token_life.BASE.resolve(), common.app_base().resolve())
 
     def test_no_module_writes_to_frozen_tempdir(self):
         """凡是会被 exe 动态导入的模块，都不能用 Path(__file__).parent 当数据目录。"""
         import ast
         # 这些模块跑在 exe 里（dashboard 动态 import 它们或 --run-script 直接运行）
-        for name in ("har_import.py", "probe_token_life.py", "common.py",
+        for name in ("har_import.py", "common.py",
                      "cmcc_fj.py", "cmcc_xiaoxiaole.py", "cmcc_luck.py",
                      "cmcc_xunbao.py", "run_all.py", "probe_fj.py", "mail_watch.py"):
             src = (ROOT / name).read_text(encoding="utf-8")
@@ -1433,8 +1315,7 @@ class TestFrozenPathGuards(unittest.TestCase):
                             "carrierOperator": "002", "appVersionCode": "12.5.7",
                             "userCheckId": "3368b4ed2"})},
                     }}]}}
-                with mock.patch.object(har_import, "_verify_national"), \
-                     mock.patch.object(PT, "mark_issued"):
+                with mock.patch.object(har_import, "_verify_national"):
                     har_import.apply(json.dumps(har))
                 after = json.loads(target.read_text(encoding="utf-8"))
                 self.assertIn("NEWTOKEN", after["app_token"],
@@ -2785,8 +2666,7 @@ class TestUsabilityFixes(unittest.TestCase):
             with mock.patch.object(har_import, "BASE", Path(tmp)), \
                     mock.patch.object(har_import, "_verify_national"), \
                     mock.patch.object(har_import, "_verify_bass"), \
-                    mock.patch.object(har_import, "_masked_phone_of_bearer", return_value="138****1234"), \
-                    mock.patch.object(PT, "mark_issued", lambda *a, **k: None):
+                    mock.patch.object(har_import, "_masked_phone_of_bearer", return_value="138****1234"):
                 rep = har_import.apply(json.dumps(har))
             f = Path(tmp) / "configs_fj" / "1234.json"
             self.assertTrue(f.is_file(), rep)
@@ -3669,7 +3549,7 @@ class TestAuditFixes11To16(unittest.TestCase):
         self.assertEqual(v["fee_total"], 2)
         self.assertEqual(v["fee_yuan_total"], 2.0)
 
-    def test_mail_watch_and_probe_token_life_log_rotation(self):
+    def test_mail_watch_log_rotation(self):
         import mail_watch as MW
         self.assertEqual(MW.DEFAULTS["provider"], "qq")
         self.assertEqual(MW.DEFAULTS["host"], "imap.qq.com")
@@ -3687,12 +3567,6 @@ class TestAuditFixes11To16(unittest.TestCase):
                  redirect_stdout(io.StringIO()):
                 self.assertEqual(MW.main(), 0)
             self.assertIn("mw_line", log1.read_text(encoding="utf-8"))
-
-            with mock.patch.object(PT, "report", lambda: print("pt_line") or 0), \
-                 mock.patch.object(sys, "argv", ["probe_token_life.py", "--report", "--log", str(log2)]), \
-                 redirect_stdout(io.StringIO()):
-                self.assertEqual(PT.main(), 0)
-            self.assertIn("pt_line", log2.read_text(encoding="utf-8"))
 
     def test_pull_token_phone_save_preserves_existing_fields(self):
         import pull_token_phone as PTP

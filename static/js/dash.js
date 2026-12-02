@@ -1,6 +1,6 @@
 import {
   $, store, PLAT_CN, html, joinHtml, setHtml, setHidden,
-  mask, fy, awFmt, todayLocal, fmtNum, last7, tokenAge, sessLeftMin,
+  mask, fy, awFmt, todayLocal, fmtNum, last7, sessLeftMin,
   tokState, tokenBadge, signedBadge, fillSelKV,
 } from './core.js';
 
@@ -22,12 +22,9 @@ function setNavBadge(p,cls,tip){
 export function renderNavBadges(){
   const STATE=store.state;
   if(!STATE)return;
-  const tl=STATE.token_life||[], accts=STATE.raw_accounts||[];
-  const hasExp=tl.some(x=>x.state==='expired');
+  const accts=STATE.raw_accounts||[];
   const hasEmpty=accts.length>0&&accts.every(a=>a.token_state==='empty');
-  const hasSoon=tl.some(x=>{if(x.state!=='alive')return false;const a=tokenAge(x);return a!=null&&a>=25;});
-  setNavBadge('token',(hasExp||hasEmpty)?'bad':(hasSoon?'warn':''),
-    hasExp?'有账号票据已失效':(hasSoon?'有票据接近寿命上限':''));
+  setNavBadge('token',hasEmpty?'bad':'',hasEmpty?'有账号凭证为空':'');
 
   const hasFr=Object.values(STATE.daily||{}).some(v=>v&&v.feed_reward);
   const hasDailyOpen=Object.values(STATE.daily||{}).some(v=>v&&v.sign&&v.sign.open&&!v.sign.today);
@@ -61,23 +58,10 @@ export function renderNavBadges(){
 export function renderTodo(){
   const STATE=store.state||{};
   const box=$('todoBox'); if(!box)return;
-  const items=[], nm=x=>mask(x.phone||'')||x.key;
+  const items=[];
   if(!(STATE.raw_accounts||[]).length)
     items.push(['bad',html`<b>还没有账号</b> → 去「凭证与账号」点「新建账号」填手机号，再导入一次抓包文件`,
       html`<button type="button" class="btn sm pri todo-act" data-nobusy data-act="nav-new-account">去新建账号</button>`]);
-  const tl=STATE.token_life||[];
-  const exp=tl.filter(x=>x.state==='expired');
-  const alive=tl.filter(x=>x.state==='alive');
-  if(exp.length)items.push(['bad',html`<b>${exp.length} 个号的票据已失效</b>（${joinHtml(exp.map(nm),'、')}）→ 去「凭证与账号」导入刚抓的文件。导入后下次晨间一站式任务（11:40）会自动接上，不用重启任务`,
-    html`<button type="button" class="btn sm pri todo-act" data-nobusy data-act="nav-to" data-p="token">去导入 HAR</button>`]);
-  if(alive.length){
-    items.push(['ok',html`${alive.length} 个号票据有效（${joinHtml(alive.map(nm),'、')}），暂时不用抓包`,'']);
-    const soon=alive.filter(x=>{const a=tokenAge(x);return a!=null&&a>=25;});
-    if(soon.length)items.push(['warn',html`票据已用 ${joinHtml(soon.map(x=>tokenAge(x)+' 分钟'),'、')}，接近约 30 分钟的寿命上限 —— 要赶 12:00 秒杀的话现在就该重新抓包`,
-      html`<button type="button" class="btn sm todo-act" data-nobusy data-act="nav-to" data-p="token">去重抓导入</button>`]);
-  }
-  if(!tl.length&&(STATE.raw_accounts||[]).length)items.push(['warn',html`还没有票据寿命数据 —— 导入一次抓包文件后，探测任务会自动开始计时`,
-    html`<button type="button" class="btn sm todo-act" data-nobusy data-act="nav-to" data-p="token">去导入 HAR</button>`]);
   const ss=STATE.seckill_sessions||[];
   const dead=ss.filter(x=>{const l=sessLeftMin(x);return l!=null&&l<=0;});
   if(dead.length)items.push(['warn',html`秒杀会话已过期（${joinHtml(dead.map(x=>mask(x.phone||'')||x.file),'、')}）—— 晨间一站式任务（11:40）会重建，前提是那一刻票据还活着`,
@@ -97,7 +81,7 @@ export function renderTodo(){
   }));
   if(noSign.length)items.push(['sub',html`今日还没签到：${joinHtml(noSign,'、')} —— 晨间一站式任务（11:40）会自动补，也可在下方卡片手动点`,
     html`<button type="button" class="btn sm pri todo-act" data-act="run-all" data-platform="all">立即签到领福利</button>`]);
-  const nx=(STATE.sched||[]).filter(x=>x.next&&x.name!=='MobileTokenLifeProbe'&&x.name!=='MobileMailWatch')
+  const nx=(STATE.sched||[]).filter(x=>x.next&&x.name!=='MobileMailWatch')
     .sort((a,b)=>(a.next<b.next?-1:1))[0];
   if(nx)items.push(['acc',html`下一个自动任务：<b>${(STATE.sched_cn||{})[nx.kind]||nx.name}</b> ${nx.next}`,
     html`<button type="button" class="btn sm todo-act" data-nobusy data-act="nav-to" data-p="sched">查看任务</button>`]);

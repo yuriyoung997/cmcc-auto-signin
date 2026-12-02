@@ -230,8 +230,6 @@ with sync_playwright() as p:
             status: 'PENDING', current: true, limit_at: bad}],
             feed_reward: {fodder: bad, expire: bad}}};
         S.seckill_sessions = [{phone: '', file: bad, at: bad, left_min: 1}];
-        S.token_life = [{key: 'probe', phone: '', issued_at: bad,
-            conclusion: bad, state: 'alive'}];
         S.raw_accounts = [{key: 'probe', file: bad, plat: 'qwhdhub',
             phone: '13800001234', token_state: 'filled'}];
         S.accounts = [{phone: '13800001234', plats: {qwhdhub: {

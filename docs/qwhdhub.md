@@ -6,10 +6,11 @@
 JSESSIONID=<uuid>; UID=<32位hex>; Comment=SessionServer-unity; Path=/;HTTPOnly; ticketID=NingBo
 ```
 
-- 有效期约 **30 分钟**，实测 jwt 续期失败，只能重新获取
-- **精确寿命探测**：`probe_token_life.py` 每 2 分钟探一次（计划任务 `MobileTokenLifeProbe`），
-  签发时刻取自 HAR 里 `appTokenLogin` 的时间戳，结论精确到分钟。
-  看结论：`python probe_token_life.py --report`
+- `app_token` 有效期约 **30 分钟**（服务端单次签发的随机属性，实测 10 分钟~11 小时不等）；
+  但缓存 jwt 链可自动续期（2026-12-01 实测），只要每天至少跑一次就不会断，
+  `app_token` 只在少数接口（如豆米 AI豆）才需要
+- 凭证失效由 `MobileMailWatch` + 任务失败推送发现，收到新 HAR 后自动补跑；
+  不再单独探测寿命
 - `ticketID` 是城市标识（如 `NingBo`、`Luoyang`、`POD9`）
 - `province_code` / `city_code` / `carrier_operator` 等字段从登录响应里取
 

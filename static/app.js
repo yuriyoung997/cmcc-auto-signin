@@ -1,6 +1,6 @@
 import {
   $, store, registerHooks, TITLES, html, setHtml, setTone,
-  tokenAge, sessLeftMin, toast, clearErr, closeModal, toggleAppear, toggleTheme,
+  sessLeftMin, toast, clearErr, closeModal, toggleAppear, toggleTheme,
   zoomBy, zoomReset, initCoreUi, setBusy, act, cf,
 } from './js/core.js';
 import {
@@ -79,15 +79,15 @@ export function render(){
   _builtOnce=true;
   _sig={
     env:JSON.stringify([STATE.env, (STATE.accounts||[]).length, (STATE.raw_accounts||[]).length]),
-    badges:JSON.stringify([STATE.token_life, STATE.raw_accounts, STATE.daily, STATE.xunbao, STATE.xxl, STATE.seckill_sessions, STATE.sched, STATE.sched_read_ok, STATE.task]),
+    badges:JSON.stringify([STATE.raw_accounts, STATE.daily, STATE.xunbao, STATE.xxl, STATE.seckill_sessions, STATE.sched, STATE.sched_read_ok, STATE.task]),
     selects:JSON.stringify((STATE.raw_accounts||[]).map(a=>[a.key,a.file,a.plat,a.phone])),
-    dash_todo:JSON.stringify([STATE.raw_accounts, STATE.token_life, STATE.seckill_sessions, STATE.daily, STATE.accounts, STATE.sched, STATE.sched_cn]),
-    dash_kpi:JSON.stringify([STATE.stats, STATE.raw_accounts, STATE.token_life, STATE.awards, STATE.accounts]),
+    dash_todo:JSON.stringify([STATE.raw_accounts, STATE.seckill_sessions, STATE.daily, STATE.accounts, STATE.sched, STATE.sched_cn]),
+    dash_kpi:JSON.stringify([STATE.stats, STATE.raw_accounts, STATE.awards, STATE.accounts]),
     dash_aw:JSON.stringify(STATE.awards),
     dash_eff:JSON.stringify(STATE.eff),
-    token_accts:JSON.stringify([STATE.raw_accounts, STATE.stats, STATE.token_life]),
+    token_accts:JSON.stringify([STATE.raw_accounts, STATE.stats]),
     bass:JSON.stringify([STATE.luck, STATE.daily, STATE.flowbank, STATE.xunbao, STATE.xxl, STATE.stats, STATE.policy&&STATE.policy.xxl]),
-    seckill:JSON.stringify([STATE.seckill_sessions, STATE.token_life, STATE.policy&&STATE.policy.seckill]),
+    seckill:JSON.stringify([STATE.seckill_sessions, STATE.policy&&STATE.policy.seckill]),
     sched:JSON.stringify([STATE.sched, STATE.sched_read_ok]),
     settings:JSON.stringify([STATE.policy, STATE.settings, STATE.mail])
   };
@@ -98,18 +98,18 @@ export function flushPage(p){
   if(!STATE||!_dirtyPages[p])return;
   delete _dirtyPages[p];
   if(p==='dash'){
-    if(sliceSig('dash_todo',[STATE.raw_accounts, STATE.token_life, STATE.seckill_sessions, STATE.daily, STATE.accounts, STATE.sched, STATE.sched_cn]))renderTodo();
-    if(sliceSig('dash_kpi',[STATE.stats, STATE.raw_accounts, STATE.token_life, STATE.awards, STATE.accounts]))renderKpiAndCards();
+    if(sliceSig('dash_todo',[STATE.raw_accounts, STATE.seckill_sessions, STATE.daily, STATE.accounts, STATE.sched, STATE.sched_cn]))renderTodo();
+    if(sliceSig('dash_kpi',[STATE.stats, STATE.raw_accounts, STATE.awards, STATE.accounts]))renderKpiAndCards();
     if(sliceSig('dash_aw',STATE.awards))renderAwSection();
     if(sliceSig('dash_eff',STATE.eff))renderEff();
   }else if(p==='token'){
-    if(sliceSig('token_accts',[STATE.raw_accounts, STATE.stats, STATE.token_life]))renderAccounts();
+    if(sliceSig('token_accts',[STATE.raw_accounts, STATE.stats]))renderAccounts();
   }else if(p==='bass'){
     if(sliceSig('bass',[STATE.luck, STATE.daily, STATE.flowbank, STATE.xunbao, STATE.xxl, STATE.stats, STATE.policy&&STATE.policy.xxl])){
       updateBassFodder();renderFlowbank();renderDaily();renderLuck();renderXunbao();renderXxl();renderPolicy();
     }
   }else if(p==='seckill'){
-    if(sliceSig('seckill',[STATE.seckill_sessions, STATE.token_life, STATE.policy&&STATE.policy.seckill])){
+    if(sliceSig('seckill',[STATE.seckill_sessions, STATE.policy&&STATE.policy.seckill])){
       renderPolicy();renderSeckillInfo();
     }
   }else if(p==='sched'){
@@ -124,7 +124,7 @@ export function renderSmart(){
   if(!STATE)return;
   if(!_builtOnce){render();return;}
   if(sliceSig('env',[STATE.env, (STATE.accounts||[]).length, (STATE.raw_accounts||[]).length]))renderEnv();
-  if(sliceSig('badges',[STATE.token_life, STATE.raw_accounts, STATE.daily, STATE.xunbao, STATE.xxl, STATE.seckill_sessions, STATE.sched, STATE.sched_read_ok, STATE.task]))renderNavBadges();
+  if(sliceSig('badges',[STATE.raw_accounts, STATE.daily, STATE.xunbao, STATE.xxl, STATE.seckill_sessions, STATE.sched, STATE.sched_read_ok, STATE.task]))renderNavBadges();
   if(sliceSig('selects',(STATE.raw_accounts||[]).map(a=>[a.key,a.file,a.plat,a.phone])))renderSelects();
 
   const checkSlice=(page,key,val,fn)=>{
@@ -133,15 +133,15 @@ export function renderSmart(){
     if(store.activePage===page){_sig[key]=s;fn();}
     else{_dirtyPages[page]=true;}
   };
-  checkSlice('dash','dash_todo',[STATE.raw_accounts, STATE.token_life, STATE.seckill_sessions, STATE.daily, STATE.accounts, STATE.sched, STATE.sched_cn],renderTodo);
-  checkSlice('dash','dash_kpi',[STATE.stats, STATE.raw_accounts, STATE.token_life, STATE.awards, STATE.accounts],renderKpiAndCards);
+  checkSlice('dash','dash_todo',[STATE.raw_accounts, STATE.seckill_sessions, STATE.daily, STATE.accounts, STATE.sched, STATE.sched_cn],renderTodo);
+  checkSlice('dash','dash_kpi',[STATE.stats, STATE.raw_accounts, STATE.awards, STATE.accounts],renderKpiAndCards);
   checkSlice('dash','dash_aw',STATE.awards,renderAwSection);
   checkSlice('dash','dash_eff',STATE.eff,renderEff);
-  checkSlice('token','token_accts',[STATE.raw_accounts, STATE.stats, STATE.token_life],renderAccounts);
+  checkSlice('token','token_accts',[STATE.raw_accounts, STATE.stats],renderAccounts);
   checkSlice('bass','bass',[STATE.luck, STATE.daily, STATE.flowbank, STATE.xunbao, STATE.xxl, STATE.stats, STATE.policy&&STATE.policy.xxl],()=>{
     updateBassFodder();renderFlowbank();renderDaily();renderLuck();renderXunbao();renderXxl();renderPolicy();
   });
-  checkSlice('seckill','seckill',[STATE.seckill_sessions, STATE.token_life, STATE.policy&&STATE.policy.seckill],()=>{
+  checkSlice('seckill','seckill',[STATE.seckill_sessions, STATE.policy&&STATE.policy.seckill],()=>{
     renderPolicy();renderSeckillInfo();
   });
   checkSlice('sched','sched',[STATE.sched, STATE.sched_read_ok],updSched);
@@ -343,10 +343,6 @@ export function boot(opts={}){
     initUpdate({autoCheck:true});
     setInterval(()=>{
       if(!store.state)return;
-      document.querySelectorAll('.tl-age[data-age-issued]').forEach(el=>{
-        const a=tokenAge({issued_at:el.dataset.ageIssued});
-        if(a!=null){el.textContent=a+' 分钟';setTone(el,a>=25?'warn':'inherit');}
-      });
       document.querySelectorAll('.sk-left[data-exp-at]').forEach(el=>{
         const l=sessLeftMin({expires_at:el.dataset.expAt});
         if(l==null)return;

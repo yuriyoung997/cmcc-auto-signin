@@ -164,9 +164,9 @@ dist\签到领福利.exe → 复制到项目根目录
 | `MobileDailyReward` | 每天 **00:00 起每小时**（长期重复） | `run_daily_reward.bat` | `run_all.py --daily-only`，补签到 + 领每日奖励三档 + 触发自动策略（喂养/转盘/寻宝/券来世界） |
 | `MobileMailWatch` | 每天 **00:00 起每 10 分钟**（长期重复） | `run_mail_watch.bat` | 凭证失效且当日未完成时查收 HAR 邮件并自动导入与补跑 |
 
-> **为什么精简**：`MobileTokenLifeProbe`（每 2 分钟）和 `MobileJwtKeepAlive`（每 90 分钟）只是探测票据状态——app_token 实测无法续命，探出来过期也没有动作，纯属调试残留；`MobileSessionRefresh`/`MobileSignIn`/`MobileSeckill`/`MobileGames`/`MobileVoucher` 原本拆成 5 个任务，但一张票能覆盖 11:40→12:00 的全部流程，秒杀脚本自身会等到点，合并成一个 `MobileMorning` 即可。**DailyReward 必须保留**：BASS 三档奖励间隔 60 分钟，单次只能领一档，且 BASS 票据按天有效不存在过期问题。
+> **为什么精简**：探测类任务（票据寿命 / JWT 保活）只探状态、探到过期也没有动作，已随探测脚本一并移除；`MobileSessionRefresh`/`MobileSignIn`/`MobileSeckill`/`MobileGames`/`MobileVoucher` 原本拆成 5 个任务，但一张票能覆盖 11:40→12:00 的全部流程，秒杀脚本自身会等到点，合并成一个 `MobileMorning` 即可。**DailyReward 必须保留**：BASS 三档奖励间隔 60 分钟，单次只能领一档，且 BASS 票据按天有效不存在过期问题。
 
-> **每天只需抓一次包**：qwhdhub 的 `app_token` 寿命为服务端单次签发的随机属性（实测 10 分钟 ~ 11 小时不等）。**11:30~11:40 抓包 → 立即发到监控邮箱**，`MobileMailWatch` 每 10 分钟扫描并自动导入；`MobileMorning` 11:40 启动，用同一张票跑完签到 → 消消乐 → 拓展 → 豆苗 → 领券 → 秒杀。票据寿命从在 App 内抓包那一刻起算，久放不发等于白抓。若中途过期导致部分失败，你补一张新 HAR 后 MailWatch 会自动补跑一次。BASS（福建）使用 Bearer token，按天有效，无需每天抓包。
+> **每天只需抓一次包**：qwhdhub 的 `app_token` 寿命为服务端单次签发的随机属性（实测 10 分钟 ~ 11 小时不等），jwt 链可自动续期。**11:30~11:40 抓包 → 立即发到监控邮箱**，`MobileMailWatch` 每 10 分钟扫描并自动导入；`MobileMorning` 11:40 启动，用同一张票跑完签到 → 消消乐 → 拓展 → 豆苗 → 领券 → 周三充值日 → 秒杀。票据从在 App 内抓包那一刻起算，久放不发等于白抓。若中途过期导致部分失败，你补一张新 HAR 后 MailWatch 会自动补跑一次。BASS（福建）使用 Bearer token，按天有效，无需每天抓包。
 
 > **无黑窗口运行**：所有计划任务均通过 `pythonw.exe` + `run_hidden.py` 启动 bat，子进程带 `CREATE_NO_WINDOW`，桌面不会弹出控制台窗口。
 
@@ -500,7 +500,6 @@ python pull_token_phone.py --save     # Android Termux
 ├── cmcc_wed.py             周三充值日（拼图任务、抽奖、集齐领券）
 ├── har_import.py           从 HAR 提取 qwhdhub + BASS 凭证并写配置
 ├── mail_watch.py           邮箱收 HAR 附件并自动导入与补跑
-├── probe_token_life.py     app_token 寿命精确探测（分钟级）
 ├── dashboard.py            图形控制台后端（HTTP API + 任务调度）
 ├── static/                 控制台前端静态资源（打包时由 spec 的 datas 整体带上）
 │   ├── index.html          主页面（深色/浅色、外观设置弹层、子标签页、表单脏状态提示）
@@ -547,17 +546,6 @@ python cmcc_luck.py --key fj2                                   # 刷任务时�
 python cmcc_redpacket.py --mine --har 我的APP包.har             # 列我抽到的手气红包与实时分享码
 python cmcc_redpacket.py --har 拆包号的小程序包.har --go        # 真拆别人的红包（不可逆）
 python cmcc_xiaoxiaole.py --config configs_fj/fj1.json --detect-level --times 5
-python probe_token_life.py --report                             # 查看 app_token 寿命结论
-python probe_token_life.py --once                               # 手动探测一轮
-```
-
-### `app_token` 寿命探测示例
-
-手动执行 `python probe_token_life.py --once` 可探测登录状态（探测任务已从定时任务中移除，命令仍可用），签发时刻取自 HAR 中 `appTokenLogin` 时间戳，确认失效后自动停止探测：
-
-```text
---- ...3239（138****3239）
-    距签发 30 分钟仍有效；09:05:00 首次失效（采样间隔 2 分钟） → 票据寿命 30~53 分钟
 ```
 
 ---
@@ -576,7 +564,6 @@ python probe_token_life.py --once                               # 手动探测�
 | `gui_data/xxl_state.json` | 各账号消消乐剩余体力、今日通关、当前关卡与近期明细 |
 | `gui_data/luck_state.json` | 抽奖次数与中奖记录 |
 | `gui_data/runs.json` | 运行次数、成功率、机器工时 |
-| `gui_data/token_life/<尾号>.json` | `app_token` 寿命探测样本与结论 |
 | `logs/daily.log` | 定时任务日志（按天轮转，保留 7 天） |
 
 > 统计口径：流量只计入**带 MB/GB 的奖品**（话费券不计入）；喂养单列 `feeds`。

@@ -1,6 +1,6 @@
 import {
   $, V, store, hooks, PLAT_CN, html, setHtml, setHidden,
-  mask, ymd, todayLocal, tokenAge, sessLeftMin, tokState, tokenBadge,
+  mask, ymd, todayLocal, sessLeftMin, tokState, tokenBadge,
   fillSelKV, openModal, closeModal, act, cf, toast,
 } from './core.js';
 
@@ -332,26 +332,6 @@ export function renderSeckillInfo(){
           else tail=html`<span class="sk-left tone-ok" data-exp-at="${x.expires_at||''}">剩 ${Math.round(left/60)} 小时</span>`;
         }
         return html`<span class="pill sk-pill">${x.phone?mask(x.phone):x.file} · ${t} · ${tail}</span>`;
-      }));
-    }
-  }
-  const tl=$('tlBox');
-  if(tl){
-    const ts=(STATE.token_life||[]);
-    if(!ts.length){setHtml(tl,html`<span class="muted">还没有探测数据。导入 HAR 后由计划任务每 2 分钟自动探测。</span>`);}
-    else{
-      setHtml(tl,ts.map(x=>{
-        let tag;
-        if(x.state==='alive') tag=html`<span class="tone-ok">有效</span>`;
-        else if(x.state==='expired') tag=html`<span class="tone-bad">已失效</span>`;
-        else tag=html`<span class="tone-warn">未确认</span>`;
-        const iss=x.issued_at?x.issued_at.replace('T',' ').slice(5,16):'?';
-        const age=tokenAge(x);
-        const ageTxt=age==null?'':html` · 已用 <b class="tl-age ${age>=25?'tone-warn':'tone-inherit'}" data-age-issued="${x.issued_at||''}">${age} 分钟</b>`;
-        return html`<div class="pill tl-pill">
-          <b>${x.phone?mask(x.phone):x.key}</b> · ${tag}${ageTxt}
-          <span class="muted">签发 ${iss} · ${x.conclusion||''}</span>
-        </div>`;
       }));
     }
   }

@@ -102,13 +102,6 @@ export function minsAgo(mdhm){
   return (now-d)/60000;
 }
 
-export function tokenAge(x){
-  if(!x||!x.issued_at)return null;
-  const t=new Date(String(x.issued_at).replace(' ','T'));
-  if(isNaN(t.getTime()))return null;
-  return Math.max(0,Math.round((Date.now()-t.getTime())/60000));
-}
-
 export function sessLeftMin(x){
   if(x&&x.expires_at){
     const t=new Date(String(x.expires_at).replace(' ','T'));
@@ -121,9 +114,6 @@ export function tokState(a,s){
   const STATE=store.state||{};
   s=s||a.stats||(STATE.stats||{})[a.stats_key||(a.plat+':'+a.key)]||(STATE.stats||{})[a.key]||{};
   if(a.token_state==='empty')return 'empty';
-  const live=a.plat==='qwhdhub'?(STATE.token_life||[]).find(x=>x.key===a.key):null;
-  if(live&&live.state==='alive')return 'ok';
-  if(live&&live.state==='expired')return 'expired';
   const field=a.plat==='qwhdhub'?'token_qwhd':'token_bass';
   const st=s[field]||'unchecked';
   const ages=[s[field+'_at'],s.last_run].map(minsAgo).filter(v=>v!==null);

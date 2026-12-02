@@ -576,7 +576,6 @@ select.inp{cursor:pointer}
 .daily-chips{font-size:.8125rem}
 .fr-warn{margin:6px 0 8px}
 .sk-pill{margin-right:6px;margin-bottom:4px}
-.tl-pill{display:flex;margin-bottom:6px;padding:8px 10px}
 .modal-log-ops{margin-left:auto;display:flex;gap:6px}
 .link-btn{background:none;border:none;color:var(--acc);cursor:pointer;padding:0;font:inherit;text-decoration:underline}
 

@@ -67,7 +67,7 @@ jobs:
           # 2. 运行时白名单脚本（绝对排除 configs/、gui_data/、logs/、tests/ 等）
           $pyAllow = @(
             "app_desktop.py", "common.py", "dashboard.py", "disk_imports.py",
-            "har_import.py", "mail_watch.py", "probe_fj.py", "probe_token_life.py",
+            "har_import.py", "mail_watch.py", "probe_fj.py",
             "pull_token_phone.py", "run_all.py", "run_hidden.py"
           )
           foreach ($f in $pyAllow) {

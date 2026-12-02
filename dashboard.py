@@ -785,11 +785,11 @@ def act_refresh_status() -> dict:
     return {"ok": started} if started else {"ok": False, "err": _busy_err()}
 
 
-# 8 个计划任务的唯一定义处：名字、脚本、触发器类型、注册后的提示语。
+# 计划任务的唯一定义处：名字、脚本、触发器类型、注册后的提示语。
 # 单个注册与「一键配置全部」都从这里取，两处不会跑偏。
 SCHED_DEF = {
-    # 已精简为 3 个：原来的 8 个里，TokenLifeProbe/JwtKeepAlive 只是探测票据
-    # （app_token 无法续命，探到过期也没动作），其余拆开的任务全部并进 Morning。
+    # 只保留 3 个：探测类任务（票据寿命 / JWT 保活）已移除，其余拆开的
+    # 任务全部并进 Morning，一张票覆盖签到到秒杀。
     "morning":   ("MobileMorning", "run_morning.bat", "daily",
                   "每天 {t} 运行（签到+消消乐+拓展+豆苗+领券+周三充值日签到+秒杀，一张票跑完）"),
     "daily":     ("MobileDailyReward", "run_daily_reward.bat", "hourly",
@@ -825,7 +825,7 @@ SCHED_CN = {
     "morning": "晨间一站式",
     "sign": "每天签到", "daily": "每日奖励", "keepalive": "会话保活",
     "sess": "会话刷新", "seckill": "秒杀抢券", "games": "拓展活动",
-    "voucher": "领券中心", "probe": "票据寿命探测", "mail": "邮箱收 HAR",
+    "voucher": "领券中心", "mail": "邮箱收 HAR",
 }
 
 
@@ -1367,12 +1367,10 @@ def do_action(body: dict):
         except Exception:
             pass
 
-        # 5) 全国签到专属的旁路状态：票据寿命探针结果 / jwt 缓存 / 「需要新 HAR」名单。
-        #    总览「票据已失效」提示读的就是 token_life/*.json，不清会一直挂着已删账号。
+        # 5) 全国签到专属的旁路状态：jwt 缓存 / 「需要新 HAR」名单。
         #    福建（BASS）配置不产生这些文件，且同尾号的全国账号可能还在，只在删全国账号时清。
         if plat == "qwhdhub":
-            for extra in (_data_dir() / "token_life" / f"{key}.json",
-                          BASE / f".cmcc_jwt_cache_{key}.json"):
+            for extra in (BASE / f".cmcc_jwt_cache_{key}.json",):
                 try:
                     extra.unlink(missing_ok=True)
                 except OSError as e:
@@ -1694,7 +1692,6 @@ def build_state():
         "xxl": _load_json_safe(_data_dir() / "xxl_state.json"),
         "awards": _awards_view(),
         "seckill_sessions": _list_seckill_sessions(),
-        "token_life": _list_token_life(),
         "sched": _sched_state(),
         "sched_read_ok": _SCHED_CACHE["ok"],
         "sched_logs": SCHED_LOG,
@@ -1838,59 +1835,6 @@ def _awards_view(limit=40) -> dict:
                                 for r in recs
                                 if str(r.get("at", "")).startswith(month)
                                 and r.get("need_recharge") and not r.get("ignored")]}
-
-
-TOKEN_LIFE_STALE_MIN = 30  # 探针每 2 分钟一次，半小时没新样本即视为「探针已停」
-
-
-def _list_token_life() -> list:
-    """列出各账号的 app_token 寿命探测结论。
-
-    探测由计划任务 MobileTokenLifeProbe 每 2 分钟跑一次，状态落在
-    gui_data/token_life/<尾号>.json。这里只读出来展示，不发任何请求。
-
-    文件里的 state 是**最后一次探测时**的结论，不是「现在」。探针停了以后
-    这个 alive 会被一直显示成绿标，看着就像凭证活了十几个小时（11-22 用户
-    就问过「4167 这次凭证存活这么久」——实际上它只活到 00:31，之后没再验过）。
-    所以这里算出 age_min，超过 TOKEN_LIFE_STALE_MIN 就把 state 降级为 stale，
-    前端据此改回落「上次跑任务」的结论，并对同样过期的那份再判一次陈旧。
-    """
-    out = []
-    d = _data_dir() / "token_life"
-    if not d.exists():
-        return out
-    for f in sorted(d.glob("*.json")):
-        try:
-            o = load_json(f) or {}
-        except Exception as e:
-            _swallow("token_life.read", e)
-            continue
-        s = o.get("samples") or []
-        upd = str(o.get("updated") or "")
-        age = None
-        if upd:
-            try:
-                age = round((datetime.now() - datetime.fromisoformat(upd)).total_seconds() / 60)
-            except Exception as e:
-                _swallow("token_life.age", e)
-        state = o.get("state") or "unknown"
-        # 只降级 alive：失效是终态，旧结论不会随时间变得不成立，
-        # 而且它正是「该去重新抓包」的提示，不该被抹成「待复验」。
-        if age is not None and age > TOKEN_LIFE_STALE_MIN and state == "alive":
-            state = "stale"
-        out.append({
-            "key": f.stem,
-            "phone": o.get("phone") or "",
-            "state": state,
-            "raw_state": o.get("state") or "unknown",
-            "age_min": age,
-            "issued_at": o.get("issued_at") or "",
-            "updated": upd,
-            "conclusion": o.get("conclusion") or "",
-            "last_ok": bool(s and s[-1].get("ok")),
-            "samples": len(s),
-        })
-    return out
 
 
 _SCHED_KIND_BY_NAME = {v[0]: k for k, v in SCHED_DEF.items()}
