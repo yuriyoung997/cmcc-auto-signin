@@ -1132,6 +1132,7 @@ def do_action(body: dict):
         if not a:
             return {"ok": False, "err": "账号不存在"}
         cmd = py("cmcc_fj.py", "--config", a["file"])
+        if body.get("only"): cmd.append("--only")
         if body.get("dry"): cmd.append("--dry-run")
         if body.get("claim"): cmd.append("--claim")
         if body.get("roll"): cmd.append("--roll")

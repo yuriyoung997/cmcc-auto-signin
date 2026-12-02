@@ -3830,6 +3830,51 @@ class TestAuditFixesP0Remaining(unittest.TestCase):
                 rc2 = cmcc_fj.main()
             self.assertEqual(rc2, 0)
 
+    def test_cmcc_fj_only_skips_sign_and_daily_reward(self):
+        """--only：手动只勾某项时，不连带签到/领每日奖励。"""
+        seen = []
+
+        def fake_call(s, cfg, key, retries=1, extra=None):
+            seen.append(key)
+            if key == "index_info":
+                return {"ok": True, "data": {"fodderSurplus": 500, "feedCountToday": 0}}
+            if key == "sign_info":
+                # 未签且已到开放时间：没有 --only 时必然会 do_sign
+                return {"ok": True, "data": {"todaySign": "False", "openSignTime": "True",
+                                             "cycleToday": 3, "signDateList": []}}
+            if key == "daily_list":
+                # 有待领档位：没有 --only 时必然会 daily_receive
+                return {"ok": True, "data": [{"taskName": "t1", "fodder": 150,
+                                              "currentTask": True, "taskStatus": "UN_DO"}]}
+            if key == "lucky_bag":
+                return {"ok": True, "data": {"currentFeedCount": 1, "nextTriggerCount": 10}}
+            if key == "stage_info":
+                return {"ok": True, "data": {"feedFodders": 0,
+                                             "stageInfo": {"stageName": "1阶", "feedNeedFodderCount": 5000}}}
+            if key == "fb_index":
+                return {"ok": True, "data": {"exchangeFlow": 0, "exchangeFlowUnit": "MB",
+                                             "exchangeFlowValue": 0}}
+            if key == "fb_tasks":
+                return {"ok": True, "data": []}
+            return {"ok": True, "data": {}}
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            cfg = {"bearer_token": "x" * 36, "app_id": "0", "phone": "13800001234"}
+            argv = ["cmcc_fj.py", "--config", "fj.json", "--only"]
+            with mock.patch.object(cmcc_fj, "BASE", base), \
+                 mock.patch.object(cmcc_fj, "load_config", lambda p: cfg), \
+                 mock.patch.object(cmcc_fj, "new_session", lambda c: object()), \
+                 mock.patch.object(cmcc_fj, "call", fake_call), \
+                 mock.patch.object(cmcc_fj, "pause", lambda *a, **k: None), \
+                 mock.patch.object(cmcc_fj, "emit_result", lambda *a, **k: None), \
+                 mock.patch.object(sys, "argv", argv), \
+                 redirect_stdout(io.StringIO()):
+                rc = cmcc_fj.main()
+            self.assertEqual(rc, 0)
+            self.assertNotIn("do_sign", seen, "--only 不得签到")
+            self.assertNotIn("daily_receive", seen, "--only 不得领每日奖励")
+
     def test_shared_key_dual_platform_routing_and_stats_isolation(self):
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
