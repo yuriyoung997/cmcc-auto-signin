@@ -20,7 +20,7 @@ import sys
 import time
 from pathlib import Path
 
-from common import (api_get, api_post, app_base, emit_result, file_lock,
+from common import (_swallow, api_get, api_post, app_base, emit_result, file_lock,
                     load_config as _load_config, load_json, make_session,
                     now_ms, record_award, setup_utf8, show, update_json)
 
@@ -230,8 +230,8 @@ def _parse_feed_reward(r):
         try:
             if datetime.datetime.strptime(expire, "%Y-%m-%d %H:%M:%S") <= datetime.datetime.now():
                 return None, True
-        except ValueError:
-            pass
+        except ValueError as exc:
+            _swallow("fj.feed_expiration", exc)
     return {"name": str(d.get("taskName") or "喂养累计"),
             "fodder": d.get("fodder"),
             "record_id": str(d.get("recordId") or ""),
@@ -295,8 +295,8 @@ def meet_state(s, cfg):
             try:
                 if datetime.datetime.strptime(expire, "%Y-%m-%d %H:%M:%S") <= datetime.datetime.now():
                     return None, True, r
-            except ValueError:
-                pass
+            except ValueError as exc:
+                _swallow("fj.feed_round_expiration", exc)
         return {"name": str(t.get("taskName") or "喂养轮次"),
                 "fodder": t.get("fodder"),
                 "id": t.get("id"),
@@ -357,8 +357,8 @@ def track_daily(key, daily_list=None, lucky=None, sign=None,
 
     try:
         update_json(_gui_path("daily_state.json"), mutate)
-    except Exception:
-        pass
+    except Exception as exc:
+        _swallow("fj.daily_state", exc)
 
 
 def _apply_daily(acc, daily_list, lucky, sign, now,
@@ -480,8 +480,8 @@ def track_fb_tasks(key, tasks):
 
     try:
         update_json(_gui_path("flowbank_state.json"), mutate)
-    except Exception:
-        pass
+    except Exception as exc:
+        _swallow("fj.flowbank_state", exc)
 
 
 def _apply_fb(acc, tasks, stamp):

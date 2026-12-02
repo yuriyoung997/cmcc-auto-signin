@@ -37,7 +37,7 @@ import time
 from email import policy
 from pathlib import Path
 
-from common import (RotatingLog, Tee, app_base, atomic_write_json, load_json,
+from common import (_swallow, RotatingLog, Tee, app_base, atomic_write_json, load_json,
                     notify_once, setup_utf8, update_json)
 
 setup_utf8()
@@ -137,8 +137,8 @@ def connect(cfg):
         ctx.verify_mode = ssl.CERT_NONE
         try:
             ctx.set_ciphers("DEFAULT:@SECLEVEL=0")
-        except ssl.SSLError:
-            pass
+        except ssl.SSLError as exc:
+            _swallow("mail_watch.set_ciphers", exc)
         imap = imaplib.IMAP4_SSL(host, port, timeout=30, ssl_context=ctx)
     imap.login(str(cfg.get("user") or "").strip(), str(cfg.get("password") or ""))
     imap.select("INBOX")

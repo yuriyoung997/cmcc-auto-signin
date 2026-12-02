@@ -41,7 +41,7 @@ from pathlib import Path
 
 import requests
 
-from common import app_base, known_dead, mask_phone, record_award, setup_utf8, update_json
+from common import _swallow, app_base, known_dead, mask_phone, record_award, setup_utf8, update_json
 
 setup_utf8()
 
@@ -98,8 +98,8 @@ def tokens_from_har(path: Path):
                 tok = (json.loads(txt).get("data") or {}).get("token")
                 if tok:
                     resp_toks.append(str(tok))
-            except Exception:
-                pass
+            except Exception as exc:
+                _swallow("luck.har_response", exc)
         if "preferentialAreaServer" in url:
             for h in (e.get("request") or {}).get("headers") or []:
                 if str(h.get("name", "")).lower() == "authorization":
@@ -162,8 +162,8 @@ def save_state(phone, info, draws=0, wins=0):
 
     try:
         update_json(STATE_FILE, mutate)
-    except Exception:
-        pass
+    except Exception as exc:
+        _swallow("luck.state", exc)
 
 
 # ---------------------------------------------------------------- 加次数任务
@@ -406,8 +406,8 @@ def main():
                 if str(j.get("code")) == "0000":
                     targets.append(("har", (j.get("data") or {}).get("userPhone") or "", tok))
                     break
-            except Exception:
-                pass
+            except Exception as exc:
+                _swallow("luck.har_validate", exc)
             time.sleep(0.8)
         if not targets:
             print("HAR 里的 token 都失效了，请重新打开活动页再导出。")

@@ -36,7 +36,7 @@ from Crypto.Cipher import AES
 from Crypto.Util.Padding import pad, unpad
 
 from cmcc_sign import Config, notify
-from common import record_award
+from common import _swallow, record_award
 
 log = logging.getLogger("cmcc_voucher")
 
@@ -204,8 +204,8 @@ def claimable(rows: list[dict], now: datetime | None = None) -> list[dict]:
         try:
             if int(row["userObtainNum"] or 0) > 0:
                 continue
-        except (TypeError, ValueError):
-            pass
+        except (TypeError, ValueError) as exc:
+            _swallow("voucher.obtain_count", exc)
         out.append(row)
     return out
 

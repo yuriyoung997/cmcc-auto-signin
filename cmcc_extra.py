@@ -50,7 +50,7 @@ from cmcc_sign import (
     assert_safe_url,
     exchange_session,
 )
-from common import record_award
+from common import _swallow, record_award
 
 log = logging.getLogger("cmcc_sign")
 
@@ -292,8 +292,8 @@ def run_mark_tasks(s: requests.Session, referer: str, cfg, dry_run: bool,
                     time.sleep(scan + 1)
             except ValueError:
                 log.debug("跳过非公网 jumpUrl: %s", ju)
-            except requests.RequestException:
-                pass
+            except requests.RequestException as exc:
+                _swallow("extra.task_browse", exc)
 
         r = api_call(s, referer, "POST", "/qwhdhub/api/mark/task/finishTask",
                      {"taskId": tid, "taskType": task_type})
@@ -306,8 +306,8 @@ def run_mark_tasks(s: requests.Session, referer: str, cfg, dry_run: bool,
                             json={"taskId": tid, "taskType": task_type},
                             headers=api_headers(ju), timeout=30)
                 r = rr.json()
-            except (ValueError, requests.RequestException):
-                pass
+            except (ValueError, requests.RequestException) as exc:
+                _swallow("extra.task_finish_retry", exc)
             msg = r.get("msg") or ""
 
         if r.get("code") != "SUCCESS" and ("特殊处理" in msg or "openFinish" in msg):
