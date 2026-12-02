@@ -45,11 +45,11 @@ export async function checkUpdate(manual){
   if(manual&&tip)tip.textContent='正在查询 GitHub…';
   let r;
   try{r=await(await fetch('/api/check_update')).json();}
-  catch(_){r={error:'连不上控制台服务'};}
+  catch(_){r={error:'连不上控制台服务，请确认程序仍在运行后刷新页面'};}
   _updateInfo=r||{};
   if(!r||r.error){
     if(manual&&tip)tip.textContent='检查失败：'+((r&&r.error)||'未知')+'（不影响使用，可手动前往 Releases 下载）';
-    if(manual)toast('检查更新失败',true);
+    if(manual)toast('检查更新失败，可稍后重试或前往 Releases 手动下载',true);
     return r;
   }
   const cur=r.current||'', lat=r.latest||'';
