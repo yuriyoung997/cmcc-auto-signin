@@ -150,7 +150,7 @@ export function colorize(l){
 }
 
 export function copyText(txt,okMsg){
-  if(!txt){toast('没有可复制的内容',true);return;}
+  if(!txt){toast('没有可复制的内容，请先运行任务或清空过滤条件',true);return;}
   if(navigator.clipboard&&navigator.clipboard.writeText){
     navigator.clipboard.writeText(txt).then(()=>toast(okMsg||'已复制')).catch(()=>fallbackCopy(txt,okMsg));
   }else fallbackCopy(txt,okMsg);
@@ -320,8 +320,8 @@ export async function act(body,after){
   try{
     const resp=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     r=await resp.json();
-  }catch(e){r={ok:false,err:'连不上控制台服务：'+(e&&e.message||e)};}
-  if(!r.ok){const m=r.err||'操作失败';toast(m,true);showErr(m);}
+  }catch(e){r={ok:false,err:'连不上控制台服务（'+(e&&e.message||e)+'），请确认程序仍在运行后刷新页面'};}
+  if(!r.ok){const m=r.err||'操作失败，请稍后重试或到「日志」页查看详情';toast(m,true);showErr(m);}
   else{clearErr();if(r.msg)toast(r.msg);}
   if(after)after(r);
   if(r&&r.ok&&TASK_ACTIONS.has(body&&body.action)){

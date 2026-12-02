@@ -164,7 +164,7 @@ export async function pullState(){
     catch(e){
       _stateFail++;
       _stateSig='';
-      setHtml('envBox',html`<div class="envbar">连不上控制台服务（${e&&e.message||e}）。请确认程序还在运行，再刷新本页。</div>`);
+      setHtml('envBox',html`<div class="envbar">连不上控制台服务（${e&&e.message||e}），请确认程序仍在运行后刷新页面。</div>`);
       let reloaded=false;
       try{reloaded=sessionStorage.getItem(FAIL_RELOAD_KEY)==='1';}catch(_){}
       if(_stateFail>=5&&!reloaded){
@@ -360,7 +360,7 @@ export function boot(opts={}){
       location.reload();
     },6*60*60*1000);
     window.addEventListener('error',e=>{
-      try{toast('页面脚本出错：'+(e.message||'未知'),true);}catch(_){}
+      try{toast('页面脚本出错（'+(e.message||'未知')+'），请刷新页面重试；若反复出现请重启程序',true);}catch(_){}
     });
   }else if(opts.autoPoll===false){
     initUpdate({autoCheck:false});
