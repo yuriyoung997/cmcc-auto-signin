@@ -71,8 +71,8 @@ function makeSampleState() {
     env: { ok: true },
     task: { running: false, label: '' },
     raw_accounts: [
-      { key: '1234', file: '1234.json', plat: 'qwhdhub', phone: '13800001234', token_state: 'filled', has_bark: false },
-      { key: 'fj1234', file: 'fj1234.json', plat: 'BASS', phone: '13800001234', token_state: 'filled', has_bark: true },
+      { key: '1234', file: '1234.json', plat: 'qwhdhub', phone: '13800001234', account_type: 'global', token_state: 'filled', has_bark: false },
+      { key: 'fj1234', file: 'fj1234.json', plat: 'BASS', phone: '13800001234', account_type: 'normal', token_state: 'filled', has_bark: true },
     ],
     accounts: [
       {
@@ -273,7 +273,9 @@ test('6. new account modal handles validation error and closes on success', asyn
   assert.equal(document.getElementById('modal').classList.contains('on'), false);
   assert.equal(apiCalls.at(-1).action, 'account_new');
   assert.equal(apiCalls.at(-1).phone, '13800009999');
+  assert.equal(apiCalls.at(-1).account_type, 'normal');
 });
+
 
 test('7. manual bass feedAll and mutual exclusive stage options', () => {
   resetEnv();
@@ -415,6 +417,60 @@ test('13. xxl merged into bass subtab with unified cards and merged badge', () =
   const det = document.querySelector('#xxlCards details.act-details');
   assert.ok(det);
   assert.equal(det.open, false);
+});
+
+test('14. account list distinguishes global accounts with a GoTone badge', async () => {
+  resetEnv();
+  navTo('token');
+  await pullState();
+  const rows = document.querySelectorAll('#acctBox tbody tr');
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].querySelector('.badge.go').textContent, '全球通');
+  assert.equal(rows[1].querySelector('.badge.na').textContent, '普通');
+
+  rows[0].querySelector('button[data-act="edit-account"]').click();
+  assert.equal(document.getElementById('eaType').value, 'global');
+  document.querySelector('#modal button[data-act="close-modal"]').click();
+});
+
+test('15. luck/xunbao/flowbank show compact cards for live accounts only', () => {
+  resetEnv();
+  const ymd = mockState.xxl.fj1234.day;
+  store.state.luck = {
+    '1234': { phone: '1380****1234', surplus: 2, today_wins: 1, updated: `${ymd} 09:00`, today_draws: 0, recent: [],
+      last_prizes: [{ at: `${ymd} 09:00:00`, name: '5元话费券（无门槛）' }, { at: `${ymd} 09:00:02`, name: '满30减5话费券' }] },
+    '9243': { phone: '1380****9243', surplus: 1, today_wins: 0, updated: `${ymd} 09:00`, today_draws: 0, recent: [] },
+  };
+  store.state.xunbao = {
+    '1234': { phone: '1380****1234', seq: 3, total: 29, dice: 2, updated: `${ymd} 09:00` },
+    '9243': { phone: '1380****9243', seq: 1, total: 29, dice: 0, updated: `${ymd} 09:00` },
+  };
+  store.state.flowbank = {
+    fj1234: { phone: '13800001234', updated: `${ymd} 09:00`, tasks: [{ name: 'a', flow: '1G', done: false }, { name: 'b', flow: '500M', done: true }] },
+  };
+  render();
+  const luck = document.getElementById('luckBox');
+  const xb = document.getElementById('xunbaoBox');
+  assert.equal(luck.querySelectorAll('.act-card').length, 1);
+  assert.equal(xb.querySelectorAll('.act-card').length, 1);
+  assert.equal(luck.textContent.includes('9243'), false);
+  // 有门槛的奖品放进折叠的「有门槛」里，无门槛的直接显示
+  const gatedDet = luck.querySelector('details.act-details details.act-details');
+  assert.ok(gatedDet);
+  assert.equal(gatedDet.open, false);
+  assert.ok(gatedDet.textContent.includes('满30减5'));
+  assert.equal(luck.querySelector('.tablewrap').textContent.includes('5元话费券（无门槛）'), true);
+  assert.equal(luck.querySelector('details.act-details > .act-details-body > .tablewrap').textContent.includes('满30减5'), false);
+  assert.equal(xb.textContent.includes('9243'), false);
+  assert.ok(document.querySelector('#fbTasks .act-card details.act-details'));
+
+  // manual-run extras are folded; the five per-panel guides are merged into one
+  const adv = document.querySelector('#p-bass details.bass-adv');
+  assert.ok(adv);
+  assert.equal(adv.open, false);
+  assert.ok(adv.querySelector('#bFeed'));
+  assert.equal(document.querySelectorAll('#p-bass details.guide').length, 1);
+  assert.ok(document.getElementById('bassGuide'));
 });
 
 test.after(() => {

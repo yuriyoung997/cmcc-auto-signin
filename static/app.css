@@ -339,13 +339,25 @@ details.guide ol,details.guide ul{margin:var(--sp-2) 0 2px 1.25rem}
 .badge.warn{background:var(--warn-soft);color:var(--warn)}
 .badge.na{background:var(--badge-na-bg);color:var(--sub)}
 .badge.signed{background:var(--acc-soft);color:var(--acc)}
+/* 全球通：中国移动 GoTone 的金色标识，深浅色主题都保持可读 */
+.badge.go{
+  background:linear-gradient(135deg,#f9e7a8 0%,#e3c05a 48%,#b8860b 100%);
+  color:#3a2a00;font-weight:var(--fw-bold);
+  border:1px solid rgba(184,134,11,.45);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.6),0 1px 2px rgba(0,0,0,.12);
+  padding-left:calc(var(--sp-2) + .35em);
+}
+.badge.go::before{
+  content:"";width:.42em;height:.42em;margin-right:.35em;flex-shrink:0;
+  background:#3a2a00;border-radius:1px;transform:rotate(45deg);
+}
 
 /* ===== 表格 & 定时任务 ===== */
 .stab{width:100%;border-collapse:collapse;font-size:var(--fs-13)}
 .tablewrap>.stab{min-width:53.75rem}
-.tablewrap>.fbtab{min-width:43.75rem}
+.tablewrap>.fbtab{min-width:48rem}
 .tablewrap>.runtab{min-width:32.5rem}
-.tablewrap>#awTab{min-width:42.5rem}
+.tablewrap>#awTab{min-width:40rem}
 .stab th{text-align:left;font-weight:var(--fw-normal);color:var(--sub);padding:var(--sp-2) var(--sp-3);border-bottom:1px solid var(--line);white-space:nowrap;font-size:var(--fs-13)}
 .stab td{padding:var(--sp-2) var(--sp-3);border-bottom:1px solid var(--line);vertical-align:middle;line-height:1.4}
 .stab th:first-child,.stab td:first-child{padding-left:0}
@@ -366,6 +378,7 @@ details.guide ol,details.guide ul{margin:var(--sp-2) 0 2px 1.25rem}
 .col-act{width:9rem;white-space:nowrap}
 .col-num{width:6rem}
 .col-plat{width:8rem}
+.col-type{width:5.5rem}
 .col-phone{width:9.5rem}
 .col-badge{width:7.5rem}
 table th.col-ops,table td.col-ops,table th.col-act,table td.col-act,table th.num,table td.num{text-align:right}
@@ -454,13 +467,14 @@ table.runtab{width:100%;border-collapse:collapse;font-size:var(--fs-13);table-la
 #runtab th:nth-child(4),#runtab td:nth-child(4){text-align:right}
 #awSum{grid-template-columns:repeat(2,1fr)}
 #awTab{table-layout:fixed;max-width:100%}
-#awTab th:nth-child(1){width:7rem}
-#awTab th:nth-child(2){width:8rem}
-#awTab th:nth-child(3){width:7rem}
+#awTab th:nth-child(1){width:6.5rem}
+#awTab th:nth-child(2){width:7.5rem}
+#awTab th:nth-child(3){width:13rem}
 #awTab th:nth-child(4){width:auto}
-#awTab th:nth-child(5){width:6rem}
-#awTab th:nth-child(6){width:6rem}
-#awTab td:nth-child(4){min-width:11.25rem}
+#awTab th:nth-child(5){width:4.5rem}
+#awTab th:nth-child(6){width:5.5rem}
+#awTab td:nth-child(2),#awTab td:nth-child(3){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#awTab td{padding-top:var(--sp-2);padding-bottom:var(--sp-2)}
 #awTab .tag{background:var(--card2);border:1px solid var(--line);border-radius:.25rem;padding:0 var(--sp-1);font-size:var(--fs-12);color:var(--sub)}
 table.fbtab{width:100%;border-collapse:collapse;font-size:var(--fs-13);table-layout:fixed}
 .fbtab th{color:var(--sub);font-weight:var(--fw-normal);text-align:left;padding:var(--sp-2) var(--sp-3);border-bottom:1px solid var(--line);font-size:var(--fs-13)}
@@ -624,3 +638,14 @@ select.inp{cursor:pointer}
   .kpis{grid-template-columns:1fr}
   .toast{top:auto;bottom:1rem;right:.875rem;left:.875rem;max-width:none}
 }
+
+/* ===== 福建活动：紧凑账号卡 ===== */
+.act-card.compact{gap:var(--sp-2);padding:var(--sp-2) var(--sp-3)}
+.act-card.compact.is-empty{padding:var(--sp-2) var(--sp-3)}
+.act-card.compact .act-details{padding-top:var(--sp-1)}
+.act-line{font-size:var(--fs-12);color:var(--sub)}
+.act-line b{color:var(--txt);font-variant-numeric:tabular-nums}
+.act-card.compact .pbar{margin:0;max-width:none}
+.act-cards>.act-card:has(details[open]){grid-column:1/-1}
+details.bass-adv{border-top:1px solid var(--line);margin:var(--sp-2) 0}
+details.guide p{margin:0 0 var(--sp-2)}

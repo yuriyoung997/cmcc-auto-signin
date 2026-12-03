@@ -40,7 +40,13 @@
 | 拓展活动三合一 | 周六游戏中心 / 追剧领福利 / 全民掼蛋挑战赛 | 游戏币抽奖 / 流量券 |
 | 手气红包拆包 | `cmcc_redpacket.py`：查分享码 + 小程序渠道多号互拆 | 流量日包（需微信抓一次小程序包） |
 | **AI豆苗养成记** | `cmcc_doumi.py`：移动爱购签到 + 浏览/分享任务 + 逐条领取阳光值；付费/真实操作类自动跳过 | 阳光值（攒满兑视频会员/话费券/流量券） |
+| 全球通签到 | `cmcc_qqt.py`：qqt 每日签到 + 严格条件补签（只补服务端明确标记可补、taskId 齐全的日期） | 签到奖励 / 补签 |
+| 幸运三日签 | `cmcc_coc.py --lucky3`：COC3 `task/accumulateSign`，先查今日是否已签，未签才签一次并回读；token 优先用配置的 `coc_user_token`，没有则用 `app_token` 现换（`userLoginV2`） | 累签进度（不抽奖、不领奖） |
+| 福建砍价 / 互助 | `cmcc_cut.py`：`recharge/every` 砍价与助力，需账号已有可砍卡券；Bearer 需抓包获取 | 话费 / 流量券 |
 | 领券中心 | `cmcc_voucher.py`：按券的开放时间领未领的免费券（话费券、流量券、活动券），重复领自动跳过 | 话费券 / 流量券（需先导入新鲜 HAR） |
+| 全国评价送流量 | `cmcc_satisfaction.py`：满意度2026（集团渠道）点引导 → 评分 → 抽完赠送机会，中奖自动入账 | 2GB 流量日包 / 话费券（需 BASS Bearer） |
+
+> **登录态寿命**：所有链路的根是 `app_token`（`JSESSIONID=…`），约 30~46 分钟过期，目前**没有找到续期接口**，每个号需在有效期内重新抓包导入后再跑；福建 Bearer（`pageInit` 的 `sso.token`）无法由 `app_token` 换出，需单独抓。周三充值日里的「7日打卡」由 `cmcc_wed.py` 负责（`signFinishTask` 上报首个待做打卡任务并回读），与 COC `dailyLoginEvent` 不是同一个活动。
 
 > 日常只需双击 `签到领福利.exe`，其余章节用于排障与进阶配置。
 
@@ -74,8 +80,21 @@
 ```bash
 python run_all.py --luck       # 签到领福利：优惠专区刷任务 + 把转盘次数抽完
 python run_all.py --platform doumi   # AI豆苗养成记：单独跑（或加 --doumi 跟签到一起跑）
+python run_all.py --platform qqt     # 全球通签到：只跑「全球通」类型且配置了 qqt_access_token 的账号
 python cmcc_doumi.py --config configs\3239.json --dry-run   # 只查阳光值和待做任务
 ```
+
+> **全球通签到**与全国签到共用 `configs/*.json`，但凭证是独立的：先在「凭证与账号」把该账号
+> 的**账号类型**改为「全球通」，再导入抓包文件。服务端通常只回脱敏号码（如 `138****4167`），
+> 导入时先用同一 HAR 里全国登录确认的完整手机号核对可见位；没有全国号码证据时，再按可见前
+> 3 位 + 后 4 位在**全球通**账号里唯一匹配。匹配不到、多个全球通候选、或同一号码对应多份配置
+> 时一律不写（普通账号和旧账号也不写），不会只凭标签硬塞。也可以手工把 qqt 的
+> `access_token`（32 字符）写进 `qqt_access_token`，活动页 URL 里的 5 位 `sspId` 写进
+> `qqt_sspid`。普通账号（含没有 `account_type` 字段的旧配置）不能运行全球通任务；补签默认
+> 只在「服务端标记可补 + taskId 明确」时执行，条件不明一律跳过（可用 `--no-resign` 关闭）。
+> `python cmcc_qqt.py --endpoints` 可打印已发现接口台账：`sign/*` 与一键取号协议已实现；
+> `checkUID` / `leadeonLogin` 的加密在 App 原生层，没有 root 手机暂时无法逆向，端外只能靠
+> 抓包里的 `access_token`（1 小时有效）或蜂窝网络下一键取号。
 
 > **AI豆苗养成记**与全国签到共用 `configs/*.json` 的 `app_token`（当 ticket 用），无需单独配置。
 > 任务上报有频率限制，脚本逐条间隔 1~2 秒；付费订购/关注/助力/消费类任务自动跳过。
@@ -96,7 +115,7 @@ copy config_fj.example.json configs_fj\fj1.json   :: BASS（福建活动）
 python run_all.py --dry-run
 ```
 
-> 抓包与免抓包获取方式见 [Token 获取与刷新](#token-获取与刷新)。控制台「凭证与账号 → 导入抓包文件」支持从同一份 HAR 同时更新 qwhdhub 与 BASS 凭证并自动按手机号归位；手机号和失败推送（Bark / Server酱 / PushPlus）也可直接在界面中修改。
+> 抓包与免抓包获取方式见 [Token 获取与刷新](#token-获取与刷新)。控制台「凭证与账号 → 导入抓包文件」支持从同一份 HAR 同时更新 qwhdhub 与 BASS 凭证并自动按手机号归位；全球通凭证只在 `account_type=global` 的账号上、结合全国登录完整号码与脱敏号码可见位唯一匹配后写入，多候选或无法关联时不写；手机号和失败推送（Bark / Server酱 / PushPlus）也可直接在界面中修改。
 
 ---
 
@@ -116,7 +135,7 @@ python run_all.py --dry-run
 |---|---|
 | **顶栏外观** | 支持**深色 / 浅色**主题切换；支持 **80% ~ 160% 界面缩放**（基于根节点 `rem` 响应式缩放，高分屏不发虚、布局不截断） |
 | **总览** | **「现在需要你做什么」待办条**；**到账台账**（今天/本月到手流量、可用话费券，逐条记录时间+来源+兑换链接；需充值才生效的券不列入）；本月流量/任务数/凭证可用数；每号一张卡片（**双平台数据严格物理隔离** + 数据截至时间 + 近 7 天柱状图）；「签到领福利」会执行签到、领取可领饲料并使用已有转盘次数；也可单平台运行或只读检查 |
-| **凭证与账号** | ① **账号管理**：新建账号、改手机号、配置单账号失败推送（Bark / Server酱 / PushPlus）<br>② **导入抓包文件**：支持拖拽与智能多目录扫描，一份 HAR 同时更新双平台凭证，内置分步抓包引导 |
+| **凭证与账号** | ① **账号管理**：新建账号、设置普通 / 全球通类型、改手机号、配置单账号失败推送（Bark / Server酱 / PushPlus）<br>② **导入抓包文件**：支持拖拽与智能多目录扫描，一份 HAR 同时更新双平台凭证，内置分步抓包引导 |
 | **福建活动** | 顶置**分类子标签页**（全部 / 每日与奖励 / 手动执行 / 抽奖与寻宝 / 流量银行），记忆上次停留状态；优惠专区抽奖；手动执行（领奖/骰子/喂养/只读）；**每日奖励 & 福袋**面板；**全勤满签大奖**；**流量银行任务周期**面板；**环闽寻宝记**面板（投骰子、开藏宝阁）；执行结果保留在结构化容器中 |
 | **消消乐** | 星级/局数/间隔与「金币任务换体力」开关（在设置页修改，此处只读展示）；关卡自动读取；只读查次数 |
 | **秒杀抢券** | 每天 12:00 抢 1 元话费券；展示各号会话是否备好、**票据已用多少分钟**；过场次时间会明确提示 |
@@ -490,6 +509,9 @@ python pull_token_phone.py --save     # Android Termux
 ├── disk_imports.py         冻结环境下优先从磁盘加载项目 .py 模块
 ├── run_all.py              批量调度（多账号并发、失败推送、日志轮转）
 ├── cmcc_sign.py            qwhdhub 签到（全国）
+├── cmcc_qqt.py             全球通签到/补签（qqt.cmicrwx.cn，access_token Cookie）
+├── cmcc_satisfaction.py    全国满意度2026 评价送流量（点引导 → 评分 → 抽奖 → 入账）
+├── qqt_endpoints.py        全球通接口台账：已实现 / 需蜂窝网络 / 需 root 手机逆向 / 走不通
 ├── cmcc_extra.py           qwhdhub 拓展活动模块
 ├── cmcc_fj.py              BASS 签到 + 喂养 + 每日奖励 + 流量银行 + 福袋
 ├── cmcc_xiaoxiaole.py      消消乐
@@ -498,6 +520,11 @@ python pull_token_phone.py --save     # Android Termux
 ├── cmcc_xunbao.py          环闽寻宝记（投骰子、开宝箱、奖品领取）
 ├── cmcc_seckill.py         签到有礼每周秒杀（12:00 抢话费券）
 ├── cmcc_wed.py             周三充值日（拼图任务、抽奖、集齐领券）
+├── cmcc_coc.py             COC 幸运三日签（app_token 换 token）；COC 7日打卡（dailyLoginEvent，未验证，不入每日任务）
+├── coc_crypto.py           COC 加密：纯 Python aurora（AES+RSA）与 wasm roto() 的 Node 桥
+├── cmcc_cut.py             福建砍价 / 互助（imgCode 为 AES-CBC）
+├── cmcc_zhangzhou.py       漳州专属翻卡抽奖
+├── cmcc_fj_clock.py        福建天天打卡（checkOpen → doClockIn → 回读，领未领取卡券）
 ├── har_import.py           从 HAR 提取 qwhdhub + BASS 凭证并写配置
 ├── mail_watch.py           邮箱收 HAR 附件并自动导入与补跑
 ├── dashboard.py            图形控制台后端（HTTP API + 任务调度）

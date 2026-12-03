@@ -26,6 +26,7 @@ import requests
 
 from cmcc_extra import ActConfig
 from cmcc_sign import BASE, Config, api_headers, exchange_session, notify
+from common import record_award
 
 log = logging.getLogger("cmcc_wed")
 
@@ -42,12 +43,34 @@ RECEIVE_LABELS = {"r6": "95折话费券", "r5": "9折话费券", "r4": "8折话�
 # 真实抓包证实：「浏览签到活动页面」(llym) 上报成功即当日签到，可自动化。
 SIGN_TASK_ID = "llym"
 
+# taskType=5 的任务是「参与周三充值日活动，手动参与打卡」（taskId 形如 ljdk2/4/6/7），
+# 上报走的也是 signFinishTask。2026-12-03 16:02 抓包实证：isTodaySign=0 时上报
+# ljdk2 → 回读 isTodaySign=1、signTimes 1→2。有的号 llym 早已 status=2（以前做过），
+# 只报 llym 不会把今天签上，必须再补一个手动打卡任务。
+CLOCK_TASK_TYPE = "5"
+
 # 不伪造真实行为；涉及消费/拉人的任务不代做。
 MANUAL_SKIP = {
     "yqyh": "需真实用户邀请助力",
     "czhf": "需真实充值，涉及消费，不自动化",
     "dlhd": "进页自动完成",
 }
+
+
+def rec_login(s: requests.Session, referer: str, lines: list[str]) -> None:
+    """进活动页先走 _pub/rec_login，注册本号的 wedrecharge 插件会话。
+
+    18:48 抓包实证：该 GET 会下发活动用的 JSESSIONID；不先调它，后面的
+    finishTask / queryPictureActInfo 会回「FAILED 插件中不包含此路径」。
+    """
+    try:
+        r = s.get(f"{API_WED}/_pub/rec_login", headers=api_headers(referer), timeout=30)
+        r.raise_for_status()
+        resp = r.json()
+        if str(resp.get("code")) not in ("0", "SUCCESS"):
+            lines.append(f"[会话] rec_login：{resp.get('code')} {resp.get('msg') or ''}".strip())
+    except Exception as e:
+        lines.append(f"[会话] rec_login 失败：{e}")
 
 
 def wed_api(s: requests.Session, referer: str, path: str, payload: dict | None = None):
@@ -85,6 +108,43 @@ def quota_left(task: dict) -> int | None:
     return max(0, req - done)
 
 
+def task_list_of(state: dict) -> list[dict]:
+    """querySignActInfo 的 taskList 兼容 list / dict 两种包法。"""
+    tasks = (state or {}).get("taskList") or []
+    if isinstance(tasks, dict):
+        tasks = tasks.get("taskList") or tasks.get("tasks") or []
+    return [t for t in tasks if isinstance(t, dict)]
+
+
+def pending_clock_tasks(tasks: list[dict]) -> list[dict]:
+    """今天还没做的「手动参与打卡」任务，按 order 升序。
+
+    status=2 表示服务端已记为完成；MANUAL_SKIP 里的（充值/邀请）一律不碰。
+    只回传任务对象，真上报由调用方决定，且一次只报一个，避免把四个档位
+    全刷一遍（服务端可能按天只认一次）。
+    """
+    out = [t for t in tasks
+           if str(t.get("taskType")) == CLOCK_TASK_TYPE
+           and str(t.get("taskId") or "")
+           and str(t.get("taskId")) not in MANUAL_SKIP
+           and str(t.get("status")) != "2"]
+    return sorted(out, key=lambda t: (t.get("order") is None, t.get("order") or 0))
+
+
+def clock_via_task(s: requests.Session, referer: str, task: dict,
+                   lines: list[str]) -> bool:
+    """上报一个手动打卡任务；成功返回 True（是否算签到由调用方回读判断）。"""
+    tid = str(task.get("taskId") or "")
+    add = task.get("addDrawTimes")
+    try:
+        wed_api(s, referer, "signFinishTask", {"taskId": tid})
+    except Exception as e:
+        lines.append(f"[签到] 打卡任务 {tid} 未完成：{e}")
+        return False
+    lines.append(f"[签到] 已上报手动打卡任务 {tid}" + (f"（+{add} 次）" if add else ""))
+    return True
+
+
 def task_lines(tasks: list[dict]) -> list[str]:
     lines = []
     for t in sorted(tasks, key=lambda x: x.get("order", 99)):
@@ -106,8 +166,11 @@ def task_lines(tasks: list[dict]) -> list[str]:
 def finish_tasks(s: requests.Session, referer: str,
                  tasks: list[dict], lines: list[str]) -> None:
     """完成可代做任务；真实充值、邀请和人工浏览任务绝不自动提交。"""
+    # llym 与手动打卡任务由签到流程经 signFinishTask 处理，这里不能重复上报
     todo = [t for t in tasks
             if str(t.get("taskId") or "") not in MANUAL_SKIP
+            and str(t.get("taskId") or "") != SIGN_TASK_ID
+            and str(t.get("taskType")) != CLOCK_TASK_TYPE
             and t.get("status") != 2 and quota_left(t) != 0]
     for t in todo:
         tid = str(t.get("taskId") or "")
@@ -115,7 +178,8 @@ def finish_tasks(s: requests.Session, referer: str,
         if not tid:
             continue
         try:
-            data = wed_api(s, referer, "finishTask", {"taskId": tid})
+            # 18:48 抓包实证：任务上报走 signFinishTask（finishTask 是不存在的路径）
+            data = wed_api(s, referer, "signFinishTask", {"taskId": tid})
             add = data.get("addDrawTimes") if isinstance(data, dict) else None
             lines.append(f"[任务] {title} 完成" + (f"，+{add} 次" if add else ""))
         except Exception as e:
@@ -157,7 +221,7 @@ def draw_all(s: requests.Session, referer: str, lines: list[str],
 
 
 def receive_ready(s: requests.Session, referer: str,
-                  state: dict, lines: list[str]) -> None:
+                  state: dict, lines: list[str], account: str = "") -> None:
     """领取已集齐拼图；已领过按正常状态处理，不重复报错。"""
     pics = state.get("pictureList") or {}
     for idx_s in sorted(pics, key=lambda x: int(x) if str(x).isdigit() else 999):
@@ -176,6 +240,10 @@ def receive_ready(s: requests.Session, referer: str,
             prizes = (resp.get("data") or {}).get("actPrizes") or []
             names = "、".join(filter(None, (p.get("prizeName") for p in prizes)))
             lines.append(f"[领取] {label} 领取成功" + (f"（{names}）" if names else ""))
+            for p in prizes:
+                name = str((p or {}).get("prizeName") or "").strip()
+                if name:
+                    record_award(account, "周三充值日", name, kind="discount")
         elif "已领取" in msg:
             lines.append(f"[领取] {label} 已领取过")
         else:
@@ -210,17 +278,17 @@ def run(cfg: Config, dry_run: bool, do_tasks: bool = True,
         max_draws: int = 30) -> list[str]:
     # ActConfig 只替换活动入口，账号凭证仍来自原配置。
     s, referer = exchange_session(ActConfig(cfg, WED_ACT_URL))
+    lines: list[str] = []
+    rec_login(s, referer, lines)                      # 注册活动插件会话
     wed_api(s, referer, "queryActivityInfo")          # 进页登记
     state = wed_api(s, referer, "querySignActInfo")   # 签到态 + 任务列表
-    tasks = state.get("taskList") or []
-    if isinstance(tasks, dict):
-        tasks = tasks.get("taskList") or tasks.get("tasks") or []
+    tasks = task_list_of(state)
 
     signed = is_signed(state)
     times = state.get("signTimes")
     last = state.get("lastSignDay")
-    lines = [f"签到状态：{'今日已签' if signed else '今日未签'}"
-             + (f"（连签 {times} 天，上次 {last}）" if times else "")]
+    lines.append(f"签到状态：{'今日已签' if signed else '今日未签'}"
+             + (f"（连签 {times} 天，上次 {last}）" if times else ""))
     lines += task_lines(tasks)
 
     if signed:
@@ -230,9 +298,39 @@ def run(cfg: Config, dry_run: bool, do_tasks: bool = True,
     else:
         do_sign(s, referer, lines)
         final = wed_api(s, referer, "querySignActInfo")  # 回读确认
+        if not is_signed(final):
+            # llym 早做过（status=2）的号只报 llym 不会把今天签上，
+            # 再补一个还没做的手动打卡任务，然后回读一次收工（最多 2 次写）。
+            todo = pending_clock_tasks(task_list_of(final))
+            if todo and clock_via_task(s, referer, todo[0], lines):
+                final = wed_api(s, referer, "querySignActInfo")
+            elif not todo:
+                lines.append("[签到] 没有可上报的打卡任务（都已做过或被跳过）")
         lines.append(f"终态：{'今日已签' if is_signed(final) else '今日未签'}")
     if dry_run:
-        lines.append("[dry-run] 未上报签到、未做任务")
+        lines.append("[dry-run] 未上报签到、未做任务、未抽奖、未领奖")
+        return lines
+
+    # 任务、抽奖、领奖此前只有函数没有调用点，这里按开关接上：
+    # 真实充值 / 邀请类任务由 finish_tasks 内部过滤，dry-run 上面已提前返回。
+    if do_tasks:
+        try:
+            finish_tasks(s, referer, tasks, lines)
+        except Exception as e:
+            lines.append(f"[任务] 未完成：{e}")
+    if do_draw:
+        try:
+            draw_all(s, referer, lines, max_draws=max_draws)
+        except Exception as e:
+            # 有的号活动插件未启用，queryPictureActInfo 会回「插件中不包含此路径」；
+            # 这不该把已经做完的任务结果整个吞掉。
+            lines.append(f"[抽奖] 跳过：{e}")
+    if do_claim:
+        try:
+            pic_state = wed_api(s, referer, "queryPictureActInfo")
+            receive_ready(s, referer, pic_state, lines, account=str(cfg.phone or ""))
+        except Exception as e:
+            lines.append(f"[领取] 跳过：{e}")
     return lines
 
 

@@ -1,14 +1,19 @@
 """
-run_all.py —— 多账号批量运行器（两个平台）
+run_all.py —— 多账号批量运行器
 
   qwhdhub 平台  →  configs/*.json      用 cmcc_sign.py 执行
   BASS 平台     →  configs_fj/*.json   用 cmcc_fj.py  执行
+  全球通        →  configs/*.json      用 cmcc_qqt.py 执行（仅 account_type=global）
+  福建砍价助力  →  configs_fj/*.json   用 cmcc_cut.py 执行（仅配了 cut_bearer_token）
+  福建天天打卡  →  configs_fj/*.json   用 cmcc_fj_clock.py 执行（Bearer 与砍价同源）
 
 用法：
     python run_all.py                    # 两个平台全部执行
     python run_all.py --dry-run          # 全部只读检查
     python run_all.py --platform qwhd    # 只跑 qwhdhub
     python run_all.py --platform bass    # 只跑 BASS
+    python run_all.py --platform qqt     # 只跑全球通（显式标记 global 的账号）
+    python run_all.py --fj-clock         # 顺带跑福建天天打卡
     python run_all.py --delay 900        # 每个号之间随机等待（会退回串行）
     python run_all.py --extra="--roll"   # 给 BASS 脚本追加参数（值以 -- 开头，必须用 =）
     python run_all.py --log logs/daily.log   # 同时写一份按天轮转的日志
@@ -58,6 +63,14 @@ def note_token_dead(name: str, key=None):
 def _credential_key(script: Path, conf: Path) -> str:
     if script.name == "cmcc_doumi.py":
         platform, kind = "doumi", "app_token"
+    elif script.name == "cmcc_qqt.py":
+        platform, kind = "qqt", "access_token"
+    elif script.name == "cmcc_coc.py":
+        platform, kind = "coc", "user_token"
+    elif script.name == "cmcc_cut.py":
+        platform, kind = "cut", "bearer_token"
+    elif script.name == "cmcc_fj_clock.py":
+        platform, kind = "fjclock", "bearer_token"
     elif conf.parent in (PLATFORMS["bass"]["dir"], BASE / "configs_fj"):
         platform, kind = "bass", "bearer_token"
     else:
@@ -84,7 +97,7 @@ def _credential_recovered(script: Path, output: str) -> bool:
     if script.name == "cmcc_fj.py":
         return (result.get("token") == "ok"
                 and (result.get("fodder") is not None or "sign_cycle" in result))
-    if script.name in ("cmcc_sign.py", "cmcc_doumi.py") and result.get("token") == "ok":
+    if script.name in ("cmcc_sign.py", "cmcc_doumi.py", "cmcc_qqt.py", "cmcc_coc.py", "cmcc_cut.py", "cmcc_fj_clock.py") and result.get("token") == "ok":
         return True
     signal = _CREDENTIAL_SUCCESS.get(script.name)
     return bool(signal and re.search(signal, output))
@@ -98,6 +111,7 @@ _CREDENTIAL_DEAD = re.compile(
     r"(\"token\"\s*:\s*\"expired\""          # cmcc_sign 的 @@RESULT
     r"|FAILED APP登录状态已过期"             # appTokenLogin 真失败
     r"|app_token\s*失效"
+    r"|access_token\s*失效"
     r"|bearer_token\s*失效"
     r"|token\s*失效[（(]?401"
     r"|请重新抓包更新(?:该号)?(?:app_?token|bearer|凭证)?)",
@@ -355,9 +369,112 @@ PLATFORMS = {
         "script": BASE / "cmcc_doumi.py",
         "id_field": "phone",
     },
+    "qqt": {
+        # 全球通签到：与 qwhd 共用 configs/，但凭证是独立的 qqt_access_token。
+        # 默认不进 all，只有显式 --qqt / --platform qqt 才跑，且跳过没配凭证的账号。
+        "name": "全球通签到 (qqt.cmicrwx.cn)",
+        "dir": BASE / "configs",
+        "script": BASE / "cmcc_qqt.py",
+        "id_field": "phone",
+    },
+    "coc": {
+        # COC 7日打卡分佣：与 qwhd 共用 configs/，凭证是独立的 coc_user_token
+        # （App 内 COC 活动页登录下发，约 30 分钟过期）。默认不进 all。
+        "name": "COC 7日打卡 (dev.coc.10086.cn)",
+        "dir": BASE / "configs",
+        "script": BASE / "cmcc_coc.py",
+        "id_field": "phone",
+    },
+    "coclucky": {
+        # COC 幸运三日签（taskId 3157）：与 7日打卡共用 configs/ 和 coc_user_token，
+        # 但走 coc3/cmpp-manage 明文接口、靠 phone 头鉴权，不抽奖。默认不进 all。
+        "name": "COC 幸运三日签 (dev.coc.10086.cn)",
+        "dir": BASE / "configs",
+        "script": BASE / "cmcc_coc.py",
+        "id_field": "phone",
+    },
+    "cut": {
+        # 福建「天天抽立减券」砍价/助力：与 BASS 共用 configs_fj/，
+        # 凭证是独立的 cut_bearer_token（BASS H5 Bearer，短寿命）。默认不进 all。
+        "name": "福建砍价助力 (wap.fj.10086.cn)",
+        "dir": BASE / "configs_fj",
+        "script": BASE / "cmcc_cut.py",
+        "id_field": "phone",
+    },
+    "fjclock": {
+        # 福建「天天打卡」：同样跑在 configs_fj/，Bearer 与砍价同源
+        # （fj_clock_bearer_token 没配时回落到 cut_bearer_token）。默认不进 all。
+        "name": "福建天天打卡 (wap.fj.10086.cn)",
+        "dir": BASE / "configs_fj",
+        "script": BASE / "cmcc_fj_clock.py",
+        "id_field": "phone",
+    },
 }
 
 MAX_WORKERS = 4
+
+
+def select_qqt_confs(confs) -> list:
+    """筛出可跑全球通的账号：显式标记 global 且配了 qqt 独立凭证。
+
+    旧账号没有 account_type 字段，按普通账号处理，永远不进这里；
+    普通账号即使有 qqt_access_token 也不允许跑全球通任务。
+    """
+    out = []
+    for c in confs:
+        cfg = load_json(c, {}) or {}
+        if not isinstance(cfg, dict):
+            continue
+        if str(cfg.get("account_type") or "") != "global":
+            continue
+        if not str(cfg.get("qqt_access_token") or "").strip():
+            continue
+        out.append(c)
+    return out
+
+
+def select_coc_confs(confs) -> list:
+    """筛出可跑 COC 7日打卡的账号：配置里有 coc_user_token 才进。
+
+    User-Token 来自 App 内 COC 活动页登录、约 30 分钟过期，且不能用 app_token
+    代替（返回 40 无权限），所以没配就是跳过，不启动必然失败的子进程。
+    """
+    out = []
+    for c in confs:
+        cfg = load_json(c, {}) or {}
+        if isinstance(cfg, dict) and str(cfg.get("coc_user_token") or "").strip():
+            out.append(c)
+    return out
+
+
+def select_cut_confs(confs) -> list:
+    """筛出可跑砍价助力的账号：配置里有 cut_bearer_token 才进。
+
+    BASS 的 bearer_token 属于另一套 H5 登录态，且很快过期；只有显式配置了
+    cut_bearer_token 的账号才启动子进程，避免整批必然 401 的失败。
+    """
+    out = []
+    for c in confs:
+        cfg = load_json(c, {}) or {}
+        if isinstance(cfg, dict) and str(cfg.get("cut_bearer_token") or "").strip():
+            out.append(c)
+    return out
+
+
+def select_fj_clock_confs(confs) -> list:
+    """筛出可跑天天打卡的账号：有打卡专用 Bearer 或砍价 Bearer 才进。
+
+    两者是同一套 BASS H5 票，所以只配了 cut_bearer_token 的老配置也能直接跑；
+    都没有就没必要起一个必然「缺少 Bearer token」的子进程。
+    """
+    out = []
+    for c in confs:
+        cfg = load_json(c, {}) or {}
+        if not isinstance(cfg, dict):
+            continue
+        if str(cfg.get("fj_clock_bearer_token") or cfg.get("cut_bearer_token") or "").strip():
+            out.append(c)
+    return out
 
 
 # RotatingLog / Tee 已抽到 common.py（这里保留导入名以兼容已有调用与测试）
@@ -404,7 +521,9 @@ def run_script(script: Path, conf: Path, args: list, timeout: int,
     name = name or label_of(conf, "phone")
     head = f"--- [{idx}/{total}] {name}  ({conf.name}) ---" if idx else ""
     credential_key = _credential_key(script, conf)
-    if known_dead(conf):
+    if known_dead(conf) and script.name not in ("cmcc_qqt.py", "cmcc_coc.py", "cmcc_cut.py", "cmcc_fj_clock.py"):
+        # 全球通 access_token / COC User-Token 与 qwhd 的 app_token 互相独立：
+        # qwhd 票据今天被判失效，不代表这两套凭证也不能用，故不走跳过分支。
         note_token_dead(name)
         with _TOKEN_DEAD_LOCK:
             _CREDENTIAL_SKIPS[str(conf.resolve())] = name
@@ -432,8 +551,10 @@ def run_script(script: Path, conf: Path, args: list, timeout: int,
         dead = credential_dead(out) or credential_dead(err)
         # 豆米只认 app_token（几小时寿命），签到靠 jwt 续期照常可用；豆米的
         # 「app_token 失效」不能把整个号标成死号，也不能清掉别的脚本留下的标记。
+        # 全球通/COC 同理：access_token / User-Token 是另一套短寿命凭证，
+        # 失效不该连坐 qwhd。
         if dead:
-            if script.name == "cmcc_doumi.py":
+            if script.name in ("cmcc_doumi.py", "cmcc_qqt.py", "cmcc_coc.py", "cmcc_cut.py", "cmcc_fj_clock.py"):
                 with _TOKEN_DEAD_LOCK:
                     _CREDENTIAL_OBSERVATIONS[credential_key] = name
             else:
@@ -441,7 +562,7 @@ def run_script(script: Path, conf: Path, args: list, timeout: int,
         elif "--dry-run" not in args and _credential_recovered(script, out + "\n" + err):
             with _TOKEN_DEAD_LOCK:
                 _CREDENTIAL_OBSERVATIONS[credential_key] = None
-        if script.name != "cmcc_doumi.py":
+        if script.name not in ("cmcc_doumi.py", "cmcc_qqt.py", "cmcc_cut.py", "cmcc_fj_clock.py"):
             _set_dead(conf, mtime0, dead)
         if head:
             buf.append(head)
@@ -823,9 +944,21 @@ def run_luck(dry_run: bool, tasks: bool = True) -> list:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
-    ap.add_argument("--platform", choices=["qwhd", "bass", "doumi", "all", "none"], default="all")
+    ap.add_argument("--platform", choices=["qwhd", "bass", "doumi", "qqt", "coc", "coclucky",
+                                          "cut", "fjclock", "all", "none"],
+                    default="all")
     ap.add_argument("--doumi", action="store_true",
                     help="顺带跑移动爱购 AI豆苗养成记（与 qwhd 共用 configs/，默认不进 all）")
+    ap.add_argument("--qqt", action="store_true",
+                    help="顺带跑全球通签到/补签（configs/ 里配了 qqt_access_token 的账号）")
+    ap.add_argument("--coc", action="store_true",
+                    help="顺带跑 COC 7日打卡（configs/ 里配了 coc_user_token 的账号）")
+    ap.add_argument("--coc-lucky3", action="store_true",
+                    help="顺带跑 COC 幸运三日签（与 7日打卡共用 coc_user_token，不抽奖）")
+    ap.add_argument("--cut", action="store_true",
+                    help="顺带跑福建砍价助力（configs_fj/ 里配了 cut_bearer_token 的账号，默认只查状态）")
+    ap.add_argument("--fj-clock", action="store_true",
+                    help="顺带跑福建天天打卡（configs_fj/ 里配了 fj_clock/cut Bearer 的账号）")
     ap.add_argument("--delay", type=int, default=0)
     ap.add_argument("--extra", default="",
                     help='传给 BASS 脚本的额外参数，写成 --extra="--roll"')
@@ -875,7 +1008,9 @@ def main():
     # 额外参数按平台分发：--extra 是给 BASS 的，qwhd 的由模式开关自己决定。
     # 早先两个平台共用一个 extra 字符串、却只透传给 bass，导致 --keepalive
     # 的 --login-only 被丢掉，保活任务变成了每 90 分钟真签到一次。
-    extra_map = {"qwhd": [], "bass": args.extra.split() if args.extra else [], "doumi": []}
+    extra_map = {"qwhd": [], "bass": args.extra.split() if args.extra else [],
+                 "doumi": [], "qqt": [], "coc": [], "coclucky": ["--lucky3"],
+                 "cut": [], "fjclock": []}
     feed_args = []
     # 策略读一次就够：bass 段落是喂养/任务这类子项，luck / xunbao 这些是顶层开关。
     # 早先全从 policy["bass"] 里取，顶层开关永远是 None → 一律走默认 True，
@@ -981,6 +1116,21 @@ def main():
     # 用 --doumi 显式带上，或 --platform doumi 单独跑。
     if args.doumi and "doumi" not in keys:
         keys.append("doumi")
+    # 全球通同样不进 all：凭证独立、活动可选，且没配凭证的账号要直接跳过。
+    if args.qqt and "qqt" not in keys:
+        keys.append("qqt")
+    # COC 7日打卡同样不进 all：User-Token 短寿命且需 App 内登录，默认跳过。
+    if args.coc and "coc" not in keys:
+        keys.append("coc")
+    # 幸运三日签同样不进 all：与 7日打卡共用凭证，但活动可选，显式 --coc-lucky3 才跑。
+    if args.coc_lucky3 and "coclucky" not in keys:
+        keys.append("coclucky")
+    # 砍价助力同样不进 all：Bearer 短寿命、且默认只查状态，必须显式 --cut。
+    if args.cut and "cut" not in keys:
+        keys.append("cut")
+    # 天天打卡同理：和砍价共用一张短寿命 Bearer，只有显式 --fj-clock 才跑。
+    if args.fj_clock and "fjclock" not in keys:
+        keys.append("fjclock")
     results = []
 
     for key in keys:
@@ -990,6 +1140,28 @@ def main():
             print(f"[{p['name']}] 目录不存在：{d}")
             continue
         confs = sorted(d.glob("*.json"))
+        if key == "qqt":
+            # 全球通是可选接入：只跑显式标记 global 且配了 qqt_access_token 的账号，
+            # 否则每个号都会起一个必然跳过的子进程。普通账号一律排除。
+            confs = select_qqt_confs(confs)
+            if not confs:
+                print(f"[{p['name']}] 没有可跑的全球通账号（需账号类型=全球通且已配置 qqt_access_token），跳过")
+                continue
+        if key in ("coc", "coclucky"):
+            confs = select_coc_confs(confs)
+            if not confs:
+                print(f"[{p['name']}] 没有可跑的 COC 账号（需配置 coc_user_token），跳过")
+                continue
+        if key == "cut":
+            confs = select_cut_confs(confs)
+            if not confs:
+                print(f"[{p['name']}] 没有可跑的砍价账号（需配置 cut_bearer_token），跳过")
+                continue
+        if key == "fjclock":
+            confs = select_fj_clock_confs(confs)
+            if not confs:
+                print(f"[{p['name']}] 没有可跑的打卡账号（需配置 fj_clock_bearer_token 或 cut_bearer_token），跳过")
+                continue
         if not confs:
             print(f"[{p['name']}] 没有配置文件（{d.name}/）")
             continue
@@ -1028,7 +1200,8 @@ def main():
 
     if not results:
         print("\n没有任何账号被执行。")
-        return 1
+        # 显式只跑全球通/COC/砍价/打卡、但还没有符合条件的账号时，这是正常跳过而不是失败
+        return 0 if keys in (["qqt"], ["coc"], ["coclucky"], ["cut"], ["fjclock"]) else 1
 
     print("\n" + "=" * 66)
     print(" 汇总")

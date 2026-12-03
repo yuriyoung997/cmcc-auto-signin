@@ -13,6 +13,20 @@
 > `queryPictureActInfo`/`taskList`/`finishTask`/`drawPicture`/`receiveNew` 这组
 > 拼图接口**在真实抓包里从未出现**，已不再使用。`drawPrize` 的 `constId` 是
 > 前端现场生成、抓包里查不到来源，秒杀抽奖暂不自动化。
+>
+> **2026-12-03 16:02 补充（3239 号）**：`llym` 早已 `status=2`（以前做过），
+> 只报 `llym` 不会把今天签上。真正的打卡动作是上报 taskType=5 的
+> 「参与周三充值日活动，手动参与打卡」（`ljdk2`/`ljdk4`/`ljdk6`/`ljdk7`），
+> 走的也是 `signFinishTask`：
+>
+> ```
+> POST signFinishTask {"taskId":"ljdk2"} → success
+> 回读 querySignActInfo：isTodaySign 0→1、signTimes 1→2、ljdk2 status 0→2
+> ```
+>
+> `cmcc_wed.py` 现在按「先 llym，回读仍未签则补一个还没做的 taskType=5 任务，
+> 再回读」执行，一次最多两次写；四个档位只报一个，避免把服务端按天只认一次
+> 的机会刷成脏请求。
 
 ## 入口
 

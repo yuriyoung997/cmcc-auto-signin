@@ -266,6 +266,7 @@ def scan_accounts():
             # 只报「有没有配推送」，不把 Bark 地址 / SendKey 本身吐给页面
             out.append({"key": f.stem, "plat": plat, "file": str(f.relative_to(BASE)),
                         "phone": str(cfg.get("phone") or ""), "token_state": state,
+                        "account_type": "global" if cfg.get("account_type") == "global" else "normal",
                         "has_bark": bool(str(gs.get("bark_url") or cfg.get("bark_url") or "").strip()),
                         "has_sendkey": bool(str(gs.get("serverchan_sendkey") or
                                                 cfg.get("serverchan_sendkey") or "").strip()),
@@ -687,7 +688,7 @@ def _find_account(accts, plat: str, key):
     return next((x for x in accts if x["plat"] == plat and x["key"] == key), None)
 
 
-def _new_account(plat: str, name, phone) -> dict:
+def _new_account(plat: str, name, phone, account_type="normal") -> dict:
     """在界面里新建一份账号配置。
 
     原先只能手工复制 config*.example.json，而 BASS 的 HAR 导入又要求目标文件
@@ -717,6 +718,9 @@ def _new_account(plat: str, name, phone) -> dict:
         cfg = {"bearer_token": "", "app_id": "0", "prize_prefer": "flow",
                "referer": "https://wap.fj.10086.cn/bass-cultivateGameServer/",
                "phone": phone, "note": "", "bark_url": "", "serverchan_sendkey": ""}
+    if account_type not in ("normal", "global"):
+        return {"ok": False, "err": "账号类型无效"}
+    cfg["account_type"] = account_type
     f.parent.mkdir(exist_ok=True)
     atomic_write_json(f, cfg, indent=2)
     return {"ok": True, "msg": f"已新建 {sub}/{name}，再导入 HAR 填入凭证即可"}
@@ -1052,7 +1056,7 @@ def _act_run_all(body, accts):
         if load_policy().get("xunbao_mutual", True):
             cmd.append("--xunbao-mutual")
     pname = {"all": "全部平台", "qwhd": "全国签到", "bass": "福建活动",
-             "none": "不跑签到"}.get(plat, plat)
+             "qqt": "全球通签到", "coc": "COC 7日打卡", "cut": "福建砍价助力", "none": "不跑签到"}.get(plat, plat)
     title = "签到领福利" if luck else "一键签到"
     label = "%s（%s%s%s%s%s%s%s%s）" % (title, pname, "，只读检查" if body.get("dry") else "",
                               "，含消消乐" if xxl else "",
@@ -1272,11 +1276,11 @@ def _act_bass_token_save(body, accts):
 
 
 def _act_bass_token_new(body, accts):
-    return _new_account("BASS", body.get("name", ""), body.get("phone", ""))
+    return _new_account("BASS", body.get("name", ""), body.get("phone", ""), body.get("account_type", "normal"))
 
 
 def _act_account_new(body, accts):
-    return _new_account(body.get("plat", ""), body.get("name", ""), body.get("phone", ""))
+    return _new_account(body.get("plat", ""), body.get("name", ""), body.get("phone", ""), body.get("account_type", "normal"))
 
 
 def _act_account_save(body, accts):
@@ -1303,6 +1307,10 @@ def _act_account_save(body, accts):
         if v and field == "pushplus_token" and not pushplus_token_ok(v):
             return {"ok": False, "err": "PushPlus Token 格式不对（应为 32 位十六进制）"}
         cfg[field] = v
+    if "account_type" in body:
+        if body["account_type"] not in ("normal", "global"):
+            return {"ok": False, "err": "账号类型无效"}
+        cfg["account_type"] = body["account_type"]
     if "note" in body:
         cfg["note"] = str(body.get("note") or "")[:200]
     atomic_write_json(f, cfg, indent=2)
