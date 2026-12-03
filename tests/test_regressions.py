@@ -3250,8 +3250,8 @@ class TestSwallowDiagnostics(unittest.TestCase):
 
         import common
 
-        self.enterContext(mock.patch.object(common, "SWALLOWED", {}))
-        self.enterContext(mock.patch.object(common, "_SWALLOWED_RECENT", deque(maxlen=50)))
+        _p = mock.patch.object(common, "SWALLOWED", {}); _p.start(); self.addCleanup(_p.stop)
+        _p = mock.patch.object(common, "_SWALLOWED_RECENT", deque(maxlen=50)); _p.start(); self.addCleanup(_p.stop)
 
     def test_swallow_counts_and_examples(self):
         import common
