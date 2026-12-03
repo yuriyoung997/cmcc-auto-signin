@@ -78,6 +78,7 @@
             <button type="button" class="btn pri" data-act="run-all" data-platform="all" title="全国和福建签到、签到页AI豆任务、AI豆苗养成记、每日饲料、大转盘、寻宝、拓展活动与消消乐">签到领福利</button>
             <button type="button" class="btn" data-act="run-all" data-platform="qwhd">只跑全国签到</button>
             <button type="button" class="btn" data-act="run-all" data-platform="bass" title="福建签到 + 领每日奖励 + 环闽寻宝（顺带投骰子、报加骰子任务）">只跑福建活动</button>
+            <button type="button" class="btn" data-act="run-all" data-platform="qqt" title="全球通每日签到 + 条件补签；只跑账号类型为全球通且已导入 qqt 凭证的账号">只跑全球通</button>
             <button type="button" class="btn" data-act="voucher-run" title="按开放时间领领券中心未领的免费券；需先导入新鲜 HAR">领券中心</button>
             <label class="chk" title="只查询状态，不签到、不领取、不消耗"><input type="checkbox" id="dashDry">只读检查</label>
           </div>
@@ -124,13 +125,14 @@
           </div>
         </div>
         <div class="panel">
-          <h3>导入抓包文件（HAR） <span class="hint">一份文件同时更新两个平台 · 秒杀等待期间也能导入</span></h3>
+          <h3>导入抓包文件（HAR） <span class="hint">一份文件同时更新全国 / 福建 / 全球通凭证（抓到哪个更新哪个） · 秒杀等待期间也能导入</span></h3>
           <details class="guide">
             <summary>第一次用？点这里看抓包步骤</summary>
             <ol>
               <li>手机装抓包 App：<b>Stream</b>（iOS）或 <b>ProxyPin</b>（安卓 / iOS），按提示装好并信任它的证书。</li>
               <li>打开抓包开关，再打开<b>中国移动 App → 我的 → 签到领流量</b>，让页面完整加载一次。</li>
               <li>顺手打开一次<b>福建养成游戏</b>活动页，这样同一份文件里也有福建活动的凭证。</li>
+              <li>要更新<b>全球通</b>凭证，再打开一次全球通签到活动页，让 <code>leadeonLogin</code> 登录响应出现（脚本按其中的完整手机号归属）。</li>
               <li>在抓包 App 里<b>导出 HAR</b>，用微信「文件传输助手」发到电脑。</li>
               <li>回到这里点<b>「扫描并导入」</b>——微信接收目录会自动扫到，不用挪文件；也可以拖拽文件或点下方选择导入。</li>
               <li>看下方报告里的<b>「✓ 实测登录成功」</b>那一行：显示导入了不等于票能用。</li>
@@ -179,10 +181,6 @@
           </div>
           <div id="luckOutBox"></div>
           <div id="luckBox"></div>
-          <details class="guide">
-            <summary>凭证说明（与养成游戏共用，通常可持续 20 小时以上）</summary>
-            若提示凭证失效（401），在手机打开一次「优惠专区抽奖」页重新抓包导入 HAR 即可。
-          </details>
         </div>
         <div class="panel" data-bass-group="manual">
           <h3>手动执行一次 <span class="hint">仅影响本次，日常请到「设置」调整自动策略</span></h3>
@@ -193,50 +191,41 @@
             <label class="chk"><input type="checkbox" id="bRoll" autocomplete="off">掷骰子 + 开箱</label>
             <label class="chk" title="只查询，不领取、不消耗"><input type="checkbox" id="bDry" autocomplete="off">只读检查</label>
           </div>
-          <div class="frow"><label for="bFeed">喂养次数</label><input class="inp inp-xs" id="bFeed" type="number" min="0" max="50" value="0" autocomplete="off">
-            <span class="muted">每轮耗 250 饲料</span>
-            <label class="chk" title="不用填轮数：按当前饲料算，喂到不足 250 为止"><input type="checkbox" id="bFeedAll" autocomplete="off" data-change="feed-all" data-prefix="b">喂到用完</label>
-            <span id="bFodder" class="muted tone-warn"></span></div>
-          <div class="frow"><label>阶段喂满时</label>
-            <label class="chk"><input type="checkbox" id="bAuto" autocomplete="off" data-change="pick-stage" data-which="auto">领本阶奖品后继续喂</label>
-            <select class="inp inp-sm is-hidden" id="bPrize" autocomplete="off" title="每阶领奖都是随机开奖（含一阶）；六阶抽中后可换其他档位，换奖接口尚未抓到">
-              <option value="fee">领话费券</option>
-              <option value="flow">领流量包</option>
-              <option value="discount">领折扣券</option>
-            </select>
-            <label class="chk"><input type="checkbox" id="bCont" autocomplete="off" data-change="pick-stage" data-which="cont">放弃奖品直接升阶</label>
-            <span id="bStageHint" class="muted">都不勾：快喂满时会停手等你决定</span>
-          </div>
-          <div class="frow"><label class="lbl-warn">伪造类</label>
-            <label class="chk"><input type="checkbox" id="bTasks" autocomplete="off">养成浏览任务（空报）</label>
-            <label class="chk"><input type="checkbox" id="bFb" autocomplete="off">流量银行任务（空报）</label>
-          </div>
-          <div class="warnbox">「空报」= 跳过真实浏览直接上报完成，属伪造行为记录。勾选后点执行会再弹一次确认。</div>
+          <details class="act-details bass-adv"><summary>高级选项（喂养 / 阶段 / 空报）</summary>
+            <div class="frow"><label for="bFeed">喂养次数</label><input class="inp inp-xs" id="bFeed" type="number" min="0" max="50" value="0" autocomplete="off">
+              <span class="muted">每轮耗 250 饲料</span>
+              <label class="chk" title="不用填轮数：按当前饲料算，喂到不足 250 为止"><input type="checkbox" id="bFeedAll" autocomplete="off" data-change="feed-all" data-prefix="b">喂到用完</label>
+              <span id="bFodder" class="muted tone-warn"></span></div>
+            <div class="frow"><label>阶段喂满时</label>
+              <label class="chk"><input type="checkbox" id="bAuto" autocomplete="off" data-change="pick-stage" data-which="auto">领本阶奖品后继续喂</label>
+              <select class="inp inp-sm is-hidden" id="bPrize" autocomplete="off" title="每阶领奖都是随机开奖（含一阶）；六阶抽中后可换其他档位，换奖接口尚未抓到">
+                <option value="fee">领话费券</option>
+                <option value="flow">领流量包</option>
+                <option value="discount">领折扣券</option>
+              </select>
+              <label class="chk"><input type="checkbox" id="bCont" autocomplete="off" data-change="pick-stage" data-which="cont">放弃奖品直接升阶</label>
+              <span id="bStageHint" class="muted">都不勾：快喂满时会停手等你决定</span>
+            </div>
+            <div class="frow"><label class="lbl-warn">伪造类</label>
+              <label class="chk"><input type="checkbox" id="bTasks" autocomplete="off">养成浏览任务（空报）</label>
+              <label class="chk"><input type="checkbox" id="bFb" autocomplete="off">流量银行任务（空报）</label>
+            </div>
+            <div class="warnbox">「空报」= 跳过真实浏览直接上报完成，属伪造行为记录。勾选后点执行会再弹一次确认。</div>
+
+          </details>
           <div class="frow">
             <button type="button" class="btn pri" data-act="run-bass">执行</button>
             <button type="button" class="btn" data-act="run-bass-probe">只读探测全部接口</button>
           </div>
           <div id="bassBox"></div>
-          <details class="guide">
-            <summary>手动执行与阶段选项说明</summary>
-            这里的勾选只影响这一次手动执行，不会保存到长期策略；两个阶段选项<b>互斥</b>，都不勾时喂到「下次会打满」即停手等你决定；升阶则本阶奖品作废。
-          </details>
         </div>
         <div class="panel" data-bass-group="daily">
           <h3>每日奖励 &amp; 福袋 <span class="hint">三档 150/250/350 饲料（间隔 60 分钟，6 点重置）</span></h3>
           <div id="dailyBox"></div>
-          <details class="guide">
-            <summary>统计与领取机制说明</summary>
-            三档已交给「每日奖励」计划任务每小时自动领取（「定时任务」页可查），不用手动点。福袋每累计喂食 300 次触发一次；显示时间为脚本观测时刻。
-          </details>
         </div>
         <div class="panel" data-bass-group="flowbank">
           <h3>流量银行任务周期 <span class="hint">每周一次 / 每月一次，未到周期自动跳过</span></h3>
           <div id="fbTasks"></div>
-          <details class="guide">
-            <summary>周期推算规则说明</summary>
-            服务端只返回「已完成 / 未做」，这里按本地记录推算周期。周任务只在周一之后、月任务只在 1 号之后尝试，避免触发频控；进行中的任务会优先收尾。
-          </details>
         </div>
         <div class="panel" data-bass-group="play">
           <h3>环闽寻宝记 <span class="hint">投骰子走棋盘，到终点开藏宝阁</span></h3>
@@ -246,10 +235,6 @@
           </div>
           <div id="xunbaoOutBox"></div>
           <div id="xunbaoBox"></div>
-          <details class="guide">
-            <summary>骰子、加骰子任务与中奖记账说明</summary>
-            骰子当天不用就作废，到达第 29 格会自动开宝箱。「参与天天大转盘 / 一起消消乐」任务会在真跑过对应活动后上报；好友助力不会代报。中奖记进「总览 → 到账台账」。
-          </details>
         </div>
         <div class="panel" data-bass-group="xxl">
           <h3 title="cmcc_xiaoxiaole.py">消消乐 <span class="hint">伪造通关成绩换抽奖机会，中奖靠服务端概率 · 共用福建活动凭证</span></h3>
@@ -266,6 +251,14 @@
           <div id="xxlBox"></div>
           <div id="xxlCards" class="mt-14"></div>
         </div>
+        <details class="guide" id="bassGuide">
+          <summary>使用说明</summary>
+            <p><b>凭证说明（与养成游戏共用，通常可持续 20 小时以上）</b><br>若提示凭证失效（401），在手机打开一次「优惠专区抽奖」页重新抓包导入 HAR 即可。</p>
+            <p><b>手动执行与阶段选项说明</b><br>这里的勾选只影响这一次手动执行，不会保存到长期策略；两个阶段选项<b>互斥</b>，都不勾时喂到「下次会打满」即停手等你决定；升阶则本阶奖品作废。</p>
+            <p><b>统计与领取机制说明</b><br>三档已交给「每日奖励」计划任务每小时自动领取（「定时任务」页可查），不用手动点。福袋每累计喂食 300 次触发一次；显示时间为脚本观测时刻。</p>
+            <p><b>周期推算规则说明</b><br>服务端只返回「已完成 / 未做」，这里按本地记录推算周期。周任务只在周一之后、月任务只在 1 号之后尝试，避免触发频控；进行中的任务会优先收尾。</p>
+            <p><b>骰子、加骰子任务与中奖记账说明</b><br>骰子当天不用就作废，到达第 29 格会自动开宝箱。「参与天天大转盘 / 一起消消乐」任务会在真跑过对应活动后上报；好友助力不会代报。中奖记进「总览 → 到账台账」。</p>
+        </details>
       </div>
 
       <!-- 秒杀抢券 -->

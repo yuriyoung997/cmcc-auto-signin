@@ -1147,7 +1147,7 @@ class TestFrontendSplit(unittest.TestCase):
 class TestFixturePrivacy(unittest.TestCase):
     """测试 fixture 只能用合成号码，别把真实手机号写进公开仓库。"""
 
-    SYNTHETIC = {"13800001234", "13900005678", "13800138000"}
+    SYNTHETIC = {"13800001234", "13900005678", "13800138000", "13800008000"}
 
     def test_no_real_mobile_numbers_in_fixtures(self):
         for p in sorted((ROOT / "tests").glob("*.py")):
@@ -1455,7 +1455,7 @@ class TestWedPuzzle(unittest.TestCase):
         with mock.patch.object(W.time, "sleep"):
             W.finish_tasks(FS(), "ref", tasks, lines)
         self.assertEqual(len(calls), 1, "只应上报可代做任务")
-        self.assertTrue(calls[0][0].endswith("/finishTask"))
+        self.assertTrue(calls[0][0].endswith("/signFinishTask"))
         self.assertEqual(calls[0][1], {"taskId": "ll_x"})
 
     def test_draw_all_uses_current_puzzle_and_stops_when_empty(self):
@@ -1540,7 +1540,7 @@ class TestWedPuzzle(unittest.TestCase):
         with mock.patch.object(W, "exchange_session", return_value=(FS(), "ref")):
             lines = W.run(cfg, dry_run=True)
         writes = [c for c in calls
-                  if c.endswith("/finishTask") or c.endswith("/drawPicture")
+                  if c.endswith("/signFinishTask") or c.endswith("/drawPicture")
                   or c.endswith("/receiveNew")]
         self.assertEqual(writes, [], "dry-run 不能做任何写操作")
         self.assertTrue(any("dry-run" in l for l in lines))

@@ -252,7 +252,7 @@ export function renderAwTable(){
         shown.map(r=>html`<tr>
           <td class="muted">${(r.at||'').slice(5,16)}</td>
           <td>${r.account?mask(r.account):'—'}</td>
-          <td>${r.source||''}</td>
+          <td title="${r.source||''}">${r.source||''}</td>
           <td>${r.name||''}${r.kind==='fee'?html` <span class="tag">话费券</span>`:''}</td>
           <td class="num">${(r.yuan||0)>0?'¥'+fy(r.yuan):'—'}</td>
           <td class="num">${(r.size_mb||0)>0?awFmt(r.size_mb):'—'}</td></tr>`)

@@ -1,13 +1,20 @@
 """
-har_import.py —— 从 HAR 里同时提取 qwhdhub app_token 与 BASS Bearer token，写回配置
+har_import.py —— 从 HAR 里提取 qwhdhub app_token、BASS Bearer token 与全球通 access_token，写回配置
 
 设计要点：
   · qwhdhub 的 token 来自 appTokenLogin 请求体（JSESSIONID=..; UID=..; ticketID=..），
     手机号从 userCheckId（十六进制）反解，反解失败时在请求体里正则兜底。
   · BASS 的 token 来自任意 wap.fj.10086.cn / app.fmcc.com.cn 请求的 Authorization 头，
     形如 Bearer <36位UUID>。
-  · 全国票据以新票实测登录，福建按候选逐一验证并核对归属，再写配置。
-  · 只写 token 相关字段，其余配置原样保留。
+  · 全球通（qqt.cmicrwx.cn）的 token 来自 qqt 请求 Cookie 里的 access_token，
+    手机号只取 leadeonLogin.action 响应 data.phone。真实服务端通常只回
+    脱敏格式（如 173****4167），此时先用同一 HAR 里全国登录确认的完整手机号
+    核对可见位；没有全国号码证据时，再用可见前 3 位与后 4 位在
+    account_type=global 的已有账号里做唯一匹配。匹配不到 / 多个候选 /
+    多个 token 无法一一对应时一律不写，不按标签强行归属未知账号。
+  · 全国票据以新票实测登录，福建按候选逐一验证并核对归属，再写配置；
+    全球通只写已存在且 account_type=global 的账号，不凭 HAR 新建账号。
+  · 只写 token 相关字段，其余配置原样保留；报告不输出任何凭据值。
 """
 
 import base64
@@ -35,6 +42,9 @@ BASE = app_base()
 
 QWH_MARK = "appTokenLogin"
 BASS_HOSTS = ("wap.fj.10086.cn", "app.fmcc.com.cn")
+# 全球通 H5 活动域名（qqt.cmicrwx.cn 是接口，qqt-res 是活动页）
+QQT_HOSTS = ("qqt.cmicrwx.cn", "qqt-res.cmicrwx.cn")
+QQT_TOKEN_RE = re.compile(r"[0-9A-Za-z]{16,128}")
 # 领券中心（touch.10086.cn）封包密钥，固定写在 App 的 appsso2 JS 里
 VOUCHER_KEY = b"043AOQGK6ykklyZA"
 VOUCHER_HOST = "touch.10086.cn"
@@ -53,6 +63,11 @@ def _headers(req):
         if name:
             out[name] = str(h.get("value") or "")
     return out
+
+
+def _cookie_value(cookie: str, name: str) -> str:
+    m = re.search(rf"(?:^|;\s*){re.escape(name)}=([^;]+)", cookie or "")
+    return m.group(1).strip() if m else ""
 
 
 def _voucher_decode(value, *, double=True):
@@ -133,6 +148,14 @@ def parse_har_text(text):
     voucher_uid_ts = ""
     voucher_phones = {}
     mobiles = set()
+    # 全球通：token 是 32 位 Cookie，手机号只能来自 leadeonLogin 响应的 data.phone
+    qqt_events = []
+    qqt_phones = {}
+    # 脱敏号码（如 173****4167）：真实服务端多数只回这个，单独收集
+    qqt_masked_phones = set()
+    qqt_sspid, qqt_sspid_ts = "", ""
+    qqt_referer, qqt_referer_ts = "", ""
+    qqt_jsid, qqt_jsid_ts = "", ""
     # x-token 兜底：APP 已登录时不再发 appTokenLogin，但每个 wx.10086.cn 请求
     # 都带 x-token 头，里面就是同一张 App 票据（JSESSIONID=..; UID=..; ticketID=..）
     xtoken_fallback = {}
@@ -154,6 +177,75 @@ def parse_har_text(text):
                 voucher_uid, voucher_uid_ts = uid, ts
             if phone and PHONE_RE.fullmatch(phone) and ts >= voucher_phones.get(phone, ""):
                 voucher_phones[phone] = ts
+
+        # ---- 全球通（qqt.cmicrwx.cn） ----
+        if origin.scheme == "https" and origin.hostname in QQT_HOSTS:
+            m_ssp = re.search(r"[?&]sspId=(\d{5})", url)
+            entry_sspid = m_ssp.group(1) if m_ssp else ""
+            if entry_sspid and ts >= qqt_sspid_ts:
+                qqt_sspid, qqt_sspid_ts = entry_sspid, ts
+            entry_referer = hdr.get("referer") or ""
+            if ts >= qqt_referer_ts and entry_referer:
+                qqt_referer, qqt_referer_ts = entry_referer, ts
+
+            cookie = hdr.get("cookie", "")
+            token = _cookie_value(cookie, "access_token")
+            if token and not QQT_TOKEN_RE.fullmatch(token):
+                token = ""
+            jsid = _cookie_value(cookie, "JSESSIONID")
+            entry_jsid = jsid
+            if jsid and ts >= qqt_jsid_ts:
+                qqt_jsid, qqt_jsid_ts = jsid, ts
+
+            entry_phone = ""
+            entry_masked = ""
+            token_src = "cookie" if token else ""
+            if origin.hostname == "qqt.cmicrwx.cn" and "leadeonlogin.action" in origin.path.lower():
+                raw = (req.get("postData") or {}).get("text") or ""
+                if raw.strip().startswith("{"):
+                    try:
+                        body = json.loads(raw)
+                    except (ValueError, TypeError):
+                        body = {}
+                    ssp = str((body or {}).get("sspId") or "")
+                    if re.fullmatch(r"\d{5}", ssp):
+                        entry_sspid = ssp
+                        if ts >= qqt_sspid_ts:
+                            qqt_sspid, qqt_sspid_ts = ssp, ts
+                # 只信响应里的 data.phone：可能是完整 11 位，也可能是脱敏
+                # 173****4167。其它位置（URL、请求体）出现的号码不猜。
+                rtxt = str(((e.get("response") or {}).get("content") or {}).get("text") or "")
+                if rtxt:
+                    try:
+                        obj = json.loads(rtxt)
+                    except (ValueError, TypeError):
+                        obj = {}
+                    data = obj.get("data") if isinstance(obj, dict) else None
+                    phone = str((data or {}).get("phone") or "") if isinstance(data, dict) else ""
+                    if PHONE_RE.fullmatch(phone):
+                        entry_phone = phone
+                        mobiles.add(phone)
+                        if ts >= qqt_phones.get(phone, ""):
+                            qqt_phones[phone] = ts
+                    elif MASKED_RE.fullmatch(phone):
+                        entry_masked = phone
+                        qqt_masked_phones.add(phone)
+
+            # Set-Cookie 里下发的新 access_token 比请求 Cookie 更新
+            for h in (e.get("response") or {}).get("headers") or []:
+                if str(h.get("name") or "").lower() == "set-cookie":
+                    tok = _cookie_value(str(h.get("value") or ""), "access_token")
+                    if tok and QQT_TOKEN_RE.fullmatch(tok):
+                        token = tok
+                        token_src = "set-cookie"
+            if token:
+                qqt_events.append({
+                    "token": token, "phone": entry_phone, "masked": entry_masked,
+                    "token_src": token_src, "ts": ts,
+                    "sspid": entry_sspid or qqt_sspid,
+                    "referer": entry_referer or qqt_referer,
+                    "jsessionid": entry_jsid or qqt_jsid,
+                })
 
         for m in PHONE_RE.finditer(url):
             mobiles.add(m.group(0))
@@ -222,9 +314,66 @@ def parse_har_text(text):
             voucher[phone] = {"uid": voucher_uid, "ts": voucher_phones[phone]}
 
     candidates = sorted(reversed(list(bass_candidates.values())), key=lambda row: row["ts"], reverse=True)
+
+    # 全球通归属：
+    # · 完整手机号 → 直接按号码（少数旧抓包）；
+    # · 脱敏号码 173****4167 → 先记下可见前后缀，由 _import_qqt 在已标记为
+    #   全球通的账号里唯一匹配；匹配不到、多个候选都不写。
+    # 多号码 / 多 token 时只认「同一条 leadeonLogin 响应同时下发 Set-Cookie」
+    # 的 token；拿不到一一对应关系的 token 一律丢弃。
+    qqt = {}
+    by_phone = {}
+    by_masked = {}
+    tokens_all = {e["token"] for e in qqt_events}
+    for ev in qqt_events:
+        if ev["phone"]:
+            cur = by_phone.get(ev["phone"])
+            if cur is None or str(ev["ts"]) >= str(cur["ts"]):
+                by_phone[ev["phone"]] = ev
+        # 登录请求本身可能带着上一个账号的旧 Cookie，只有响应 Set-Cookie
+        # 下发的新 token 才能和同一响应里的脱敏号码绑定。
+        if ev.get("masked") and ev.get("token_src") == "set-cookie":
+            cur = by_masked.get(ev["masked"])
+            if cur is None or str(ev["ts"]) >= str(cur["ts"]):
+                by_masked[ev["masked"]] = ev
+    if len(qqt_phones) == 1:
+        phone = next(iter(qqt_phones))
+        ev = by_phone.get(phone)
+        if ev is None and len(tokens_all) == 1:
+            # 没有同条目号码证据时，仅当整份 HAR 只出现一个 token 才归属。
+            ev = max(qqt_events, key=lambda x: str(x["ts"]))
+        if ev:
+            qqt[phone] = {"token": ev["token"], "ts": ev["ts"],
+                          "sspid": ev.get("sspid") or qqt_sspid,
+                          "referer": ev.get("referer") or qqt_referer,
+                          "jsessionid": ev.get("jsessionid") or qqt_jsid,
+                          "masked": "", "phone": phone}
+    elif len(qqt_phones) > 1:
+        for phone, ev in by_phone.items():
+            qqt[phone] = {"token": ev["token"], "ts": ev["ts"],
+                          "sspid": ev.get("sspid") or qqt_sspid,
+                          "referer": ev.get("referer") or qqt_referer,
+                          "jsessionid": ev.get("jsessionid") or qqt_jsid,
+                          "masked": "", "phone": phone}
+
+    # 脱敏号码没有同条目 Set-Cookie 时，只有在「整份 HAR 一个号码、一个 token」
+    # 的极简场景下才能安全关联；其余情况丢掉，绝不跨条目猜。
+    if not by_masked and len(qqt_masked_phones) == 1 and len(tokens_all) == 1:
+        masked = next(iter(qqt_masked_phones))
+        by_masked[masked] = max(qqt_events, key=lambda x: str(x["ts"]))
+    for masked, ev in by_masked.items():
+        key = masked[:3] + "XXXX" + masked[-4:]
+        qqt[key] = {"token": ev["token"], "ts": ev["ts"],
+                    "sspid": ev.get("sspid") or qqt_sspid,
+                    "referer": ev.get("referer") or qqt_referer,
+                    "jsessionid": ev.get("jsessionid") or qqt_jsid,
+                    "masked": masked, "phone": ""}
+
     return {"qwhd": qwhd, "bass": next(iter(candidates), None),
             "bass_candidates": candidates, "mobiles": sorted(mobiles),
-            "voucher": voucher, "masked": masked_hint}
+            "voucher": voucher, "masked": masked_hint, "qqt": qqt,
+            "qqt_seen": bool(qqt_events), "qqt_phones": sorted(qqt_phones),
+            "qqt_masked_seen": bool(qqt_masked_phones)}
 
 
 def _read_json(path):
@@ -473,6 +622,142 @@ def _import_bass(parsed, key, report):
         report.append(f"BASS 已跳过 {unknown} 份未能核实的候选凭证")
 
 
+def _global_qqt_configs():
+    """[(path, cfg)] —— configs/ 下手机号完整的配置，供全球通归属使用。"""
+    out = []
+    for f in sorted((BASE / "configs").glob("*.json")):
+        cfg = _read_json(f)
+        if PHONE_RE.fullmatch(str(cfg.get("phone") or "")):
+            out.append((f, cfg))
+    return out
+
+
+def _qqt_target(key, entry, configs, national_phones=()):
+    """把一条全球通候选映射到已有配置。
+
+    key 是完整手机号，或脱敏号码的占位形式（如 184XXXX3239）。
+    返回 (path, cfg, None) 或 (None, None, 报告行)。
+
+    脱敏号码的归属顺序：
+      1. 同一 HAR 的全国登录已经确认了完整号码，且可见位与全球通脱敏号一致
+         → 只认这个号码对应的账号（多账号 HAR 也不会凭同文件乱配）；
+      2. 没有全国号码证据 → 在 account_type=global 的账号里按可见前后缀
+         唯一匹配；
+    普通账号、多个候选、无候选都不写。
+    """
+    masked = str((entry or {}).get("masked") or "")
+    if PHONE_RE.fullmatch(key):
+        same = [(f, c) for f, c in configs if str(c.get("phone") or "") == key]
+        if not same:
+            return None, None, (f"✗ 全球通尾号 {key[-4:]}：没有对应账号，"
+                                "请先在「凭证与账号」新建并选全球通，再重新导入")
+        if len(same) > 1:
+            return None, None, (f"✗ 全球通尾号 {key[-4:]}：有多份配置使用同一手机号，"
+                                "无法确定写入哪一份，未更新")
+        path, old = same[0]
+        if str(old.get("account_type") or "") != "global":
+            return None, None, (f"✗ 全球通 {path.stem}：账号类型不是全球通，未写入"
+                                "（可在「凭证与账号」改为全球通后重新导入）")
+        return path, old, None
+
+    if "XXXX" in key and masked:
+        pre, tail = masked[:3], masked[-4:]
+
+        def matches(phone):
+            p = str(phone or "")
+            return p.startswith(pre) and p.endswith(tail)
+
+        national_hits = sorted({p for p in national_phones if matches(p)})
+        if len(national_hits) > 1:
+            return None, None, (f"✗ 全球通 {masked}：同一 HAR 里有 "
+                                f"{len(national_hits)} 个全国登录号码都符合可见位，"
+                                "无法确定，未写入")
+        if len(national_hits) == 1:
+            confirmed = national_hits[0]
+            same = [(f, c) for f, c in configs
+                    if str(c.get("phone") or "") == confirmed]
+            if not same:
+                return None, None, (f"✗ 全球通 {masked}：全国登录已确认号码"
+                                    f"（尾号 {confirmed[-4:]}），但没有对应账号，未写入"
+                                    "（请先在「凭证与账号」新建并选全球通）")
+            if len(same) > 1:
+                return None, None, (f"✗ 全球通 {masked}：全国登录确认的号码对应多份配置，"
+                                    "无法确定写入哪一份，未更新")
+            path, old = same[0]
+            if str(old.get("account_type") or "") != "global":
+                return None, None, (f"✗ 全球通 {path.stem}：全国登录确认的账号不是全球通，"
+                                    "未写入（可在「凭证与账号」改为全球通后重新导入）")
+            return path, old, None
+
+        hits = [(f, c) for f, c in configs if matches(c.get("phone"))]
+        globals_ = [(f, c) for f, c in hits
+                    if str(c.get("account_type") or "") == "global"]
+        if len(globals_) == 1:
+            return globals_[0][0], globals_[0][1], None
+        if len(globals_) > 1:
+            names = "、".join(f.stem for f, _c in globals_[:3])
+            more = f" 等 {len(globals_)} 个" if len(globals_) > 3 else ""
+            return None, None, (f"✗ 全球通 {masked}：有多个全球通账号可见位相同"
+                                f"（{names}{more}），无法确定，未写入")
+        if hits:
+            return None, None, (f"✗ 全球通 {masked}：匹配到的账号都不是全球通，未写入"
+                                "（请在「凭证与账号」把目标账号改为全球通后重新导入）")
+        return None, None, (f"✗ 全球通 {masked}：没有可见位匹配的已有账号，未写入"
+                            "（请先新建账号并选全球通，再重新导入）")
+    return None, None, "✗ 全球通：号码证据不完整，未写入"
+
+
+def _import_qqt(parsed, report):
+    """把全球通 access_token 写进已存在且明确标记为全球通的账号。
+
+    · 完整手机号按号码匹配；脱敏号码按可见前后缀在 global 账号里唯一匹配；
+    · 普通账号（含旧配置没有 account_type 字段）一律不写；
+    · 多条候选映射到同一配置时只写最新的一条；
+    · 不凭 HAR 新建账号，也不把「只有一个 global 标签」当成归属证据；
+    · 报告只写配置名/脱敏号码，不输出 token 或 Cookie。
+    """
+    entries = parsed.get("qqt") or {}
+    if not entries:
+        return
+    configs = _global_qqt_configs()
+    # 全国登录（appTokenLogin）确认过的完整号码，可用来缩小脱敏号码的候选。
+    national_phones = sorted(p for p in (parsed.get("qwhd") or {})
+                             if PHONE_RE.fullmatch(str(p)))
+    resolved = {}
+    for key, entry in sorted(entries.items()):
+        entry = entry or {}
+        token = str(entry.get("token") or "")
+        label = str(entry.get("masked") or key)
+        if not QQT_TOKEN_RE.fullmatch(token):
+            report.append(f"✗ 全球通 {label}：凭证格式不对，未写入")
+            continue
+        path, old, err = _qqt_target(key, entry, configs, national_phones)
+        if err:
+            report.append(err)
+            continue
+        ts = str(entry.get("ts") or "")
+        cur = resolved.get(path)
+        if cur is None or ts >= cur[0]:
+            resolved[path] = (ts, old, entry, label)
+
+    for path, (_ts, old, entry, _label) in sorted(resolved.items(),
+                                                   key=lambda kv: kv[1][0]):
+        patch = {"qqt_access_token": str(entry["token"]),
+                 "phone": str(old.get("phone") or "")}
+        if entry.get("sspid"):
+            patch["qqt_sspid"] = str(entry["sspid"])
+        if entry.get("jsessionid"):
+            patch["qqt_jsessionid"] = str(entry["jsessionid"])
+        if entry.get("referer"):
+            patch["qqt_referer"] = str(entry["referer"])
+        try:
+            _write_verified(path, old, "qqt_access_token", patch)
+        except Exception:
+            report.append(f"✗ 全球通 {path.stem}：保存失败或配置已变化，请重试")
+            continue
+        report.append(f"✓ 全球通 {path.stem}：已更新签到凭证（未联网校验）")
+
+
 def report_outcome(report):
     """返回（有导入成功项，有失败项）。缺少另一平台的可选凭证不算失败。"""
     return (any(line.startswith("✓ ") for line in report),
@@ -540,6 +825,30 @@ def apply(text, key=None, source_path=None):
     _import_national(p, report)
     _import_bass(p, key, report)
     _import_voucher(p, report)
+    before_qqt = len(report)
+    _import_qqt(p, report)
+    if p.get("qqt_seen") and not p.get("qqt") and len(report) == before_qqt:
+        if p.get("qqt_masked_seen"):
+            report.append("✗ 全球通：抓到脱敏号码，但同一条响应没有可绑定的新 token，"
+                          "无法安全确认归属，未写入（请重新抓包含 leadeonLogin 响应的包）")
+        else:
+            globals_ = [f.stem for f, c in _global_qqt_configs()
+                        if str(c.get("account_type") or "") == "global"]
+            if not globals_:
+                report.append("✗ 全球通：HAR 里只有 token、没有手机号证据，且当前没有"
+                              "标记为全球通的账号；请先在「凭证与账号」把目标账号设为"
+                              "全球通，再重新导入")
+            elif len(globals_) == 1:
+                report.append(
+                    f"✗ 全球通：HAR 里只有 token、没有手机号证据；虽然只有 1 个全球通"
+                    f"账号（{globals_[0]}），但无法确认凭证归属，未写入。"
+                    "不能只凭标签强行写入。可选：①重新抓包含 leadeonLogin 响应的包；"
+                    "②确认无误时手工编辑该账号配置的 qqt_access_token"
+                    "（或先用 cmcc_qqt.py --token 试跑）")
+            else:
+                report.append(f"✗ 全球通：HAR 没有手机号证据，且有 {len(globals_)} 个"
+                              "全球通账号，无法确定归属，未写入"
+                              "（请重新抓包含 leadeonLogin 响应的包）")
     if not p["qwhd"]:
         report.append("qwhdhub 无可用 token（未抓到 App 登录票据）")
     if not p["bass_candidates"]:
@@ -547,7 +856,9 @@ def apply(text, key=None, source_path=None):
     if not p.get("voucher"):
         report.append("领券中心无可用 UID（未抓到 initMessage/couponQry）")
     # 一个凭证都没有的 HAR 留着也没用，还带着手机号等隐私，直接删
-    no_creds = not p["qwhd"] and not p["bass_candidates"] and not p.get("voucher")
+    no_creds = (not p["qwhd"] and not p["bass_candidates"]
+                and not p.get("voucher") and not p.get("qqt")
+                and not p.get("qqt_seen"))
     return _finish_with_source(report, source_path,
                                report_outcome(report)[0] or no_creds)
 
@@ -589,7 +900,8 @@ def scan_files(files):
             lines.append("✗ HAR 解析失败，请重新导出")
             lines.append(KEPT_HINT)
             continue
-        if not p["qwhd"] and not p["bass"] and not p.get("voucher"):
+        if not p["qwhd"] and not p["bass"] and not p.get("voucher") \
+                and not p.get("qqt") and not p.get("qqt_seen"):
             lines.append(f"{f.name}：未含目标请求，跳过")
             _finish_with_source(lines, f, True)
             continue

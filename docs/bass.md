@@ -465,8 +465,55 @@ GET /bass-commonAreaServer/H5Api/hmxb/treasure/open
 | `POST /bass-unifyDocsConfigServer/client/getDocsConfig` | 统一文档配置（configKey 见下表） |
 | `POST /bass-scatteredAdsServer/H5Api/scatteredAds/advertise/space/detail/list/get` | 广告位详情（key=`QLSJZMDQLS` 本次返回"key 不存在"） |
 | `GET /bass-activityH5/pages/nationalDay2026/index` | **国庆活动页**（2026 新活动，未实现） |
-| `GET /bass-equityServer/H5/user/getUserMemberInfo` | 会员信息：`opened=false` 表示未开会员 |
+| `GET /bass-equityServer/H5/user/getUserMemberInfo` | 会员信息：`opened=false` 表示未开会员；`userProducts[].isReceive` 是权益领取标记（领奖接口未抓到） |
 | `GET /bass-commonAreaServer/marathon/H5Api/getTaskInfo` | 任务详情，body `{"appId":26,"timestamp":ms,"id":"100106"}`（浏览天天大转盘） |
+
+## 天天打卡 `bass-commonAreaServer/H5Api/clockIn`（2026-12-03 抓包 + 页面 bundle）
+
+入口 `https://wap.fj.10086.cn/bass-additionalServicesH5/?ch=jituan_02`，
+端点全部来自页面 bundle `assets/pages-index-index.DLqI_F14.js`，抓包里只出现了查询：
+
+| 端点 | 方法 | body | 作用 |
+|---|---|---|---|
+| `.../clockIn/openRecord/checkOpen` | POST | `{appId:0,timestamp}` | 状态 + 打卡 key |
+| `.../clockIn/common/getActivityStatus` | GET | `appId=0&timestamp=` | 活动开关，`data` 是数字（1=进行中） |
+| `.../clockIn/record/doClockIn` | POST | `{appId:0,timestamp,key}` | **打卡本体** |
+| `.../clockIn/card/receiveUnclaimed` | POST | `{appId:0,timestamp}` | 领未领取的卡券 |
+| `.../clockIn/openRecord/checkNextRound` | POST | `{appId:0,timestamp}` | 开下一轮，回 `canOpenNextRound` |
+| `.../clockIn/prize/list` | POST | `{appId:0,timestamp}` | 只是奖品图（image1~4） |
+| `.../clockIn/openRecord/noticeToggle` | POST | `{appId:0,timestamp,noticeEnabled:0/1}` | 短信提醒开关 |
+| `.../clockIn/card/reSendOpen` / `reSendAiBean` / `reSendChallenge` | POST | 同基础体 | 补发短信 |
+| `.../clockIn/common/getSmsInfo` / `sendSmsCode` / `order` | POST | `{prizeType|smsCode|verifyStr,…}` | **办业务/订购，不自动化** |
+
+`checkOpen` 返回的关键字段：`activated`（该号是否开通）、`dailyCheckInStatus`、
+`key`、`clockedDays`、`totalDays`、`remainingDays`、`endDate`、`prizeTypeName`、
+`dailyRecords`。
+
+状态机（bundle 的 `W(t)`，已实现为 `cmcc_fj_clock.py`）：
+
+```
+dailyCheckInStatus=1 → doClockIn{key}（成功返回 2/3/5）
+  3 → 只刷页面   4 → checkNextRound（canOpenNextRound=1 才继续）
+  5 → receiveUnclaimed
+```
+
+- 2026-12-03 的 3239 号 `activated=false`（未开通），所以只验证了查询链路，
+  **打卡/领奖两个写接口仍需一个有资格的号抓一次包确认**
+- 鉴权就是普通 BASS Bearer，与砍价共用；票过期可用 `cmcc_cut.refresh_bearer`
+
+### 2026-12-03：pageInit 与 loginByHangYan 都是换票口
+
+同一份 HAR 里两个 App 入口各换了一张票，业务接口各用各的：
+
+| 换票口 | 入参票位置 | 换出的 Bearer 用于 |
+|---|---|---|
+| `auth/pageInit`（appId 0） | `body.sso.token` | `bass-commonAreaServer`（打卡） |
+| `auth/loginByHangYan`（appId 26, openId 1231） | `body.token` | `bass-preferentialAreaServer` / `commonActServer` / `equityServer` |
+
+两者格式相同（`YZsidssolg<40hex>`），换票后都要用 `data.bind=true` 才可用。
+`cmcc_cut.har_credentials()` 现在按抓包时间取「换票响应里新签发」的那张 token：
+同一份 HAR 里旧会话的请求头会排在换票请求之后，按「最后一个 Authorization」
+取会拿到已被替换的旧票。
 
 ### 12:36 抓包新发现的其他接口（未实现，价值低）
 

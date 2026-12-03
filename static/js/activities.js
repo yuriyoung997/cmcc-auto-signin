@@ -44,12 +44,13 @@ export function renderAccounts(){
     return;
   }
   setHtml(box,html`<div class="tablewrap"><table class="fbtab"><thead><tr>
-    <th class="col-phone">号码</th><th class="col-plat">平台</th><th>配置文件</th><th class="col-badge">凭证</th><th class="col-badge">失败推送</th><th class="col-act">操作</th>
+    <th class="col-phone">号码</th><th class="col-type">账号类型</th><th class="col-plat">平台</th><th>配置文件</th><th class="col-badge">凭证</th><th class="col-badge">失败推送</th><th class="col-act">操作</th>
     </tr></thead><tbody>${accts.map(a=>{
       const notify=(a.has_bark||a.has_sendkey||a.has_pushplus)
         ? html`<span class="badge ok">已配置</span>` : html`<span class="badge na">未配置</span>`;
       const tok=tokenBadge(tokState(a));
       return html`<tr><td>${a.phone?mask(a.phone):'（未填手机号）'}</td>
+        <td>${a.account_type==='global'?html`<span class="badge go" title="中国移动全球通">全球通</span>`:html`<span class="badge na">普通</span>`}</td>
         <td>${PLAT_CN[a.plat]||a.plat}</td>
         <td><code>${a.file}</code></td><td>${tok}</td><td>${notify}</td>
         <td class="col-act"><button type="button" class="btn sm" data-nobusy data-act="edit-account" data-file="${a.file}">编辑</button>
@@ -71,19 +72,20 @@ export function deleteAccount(file){
 
 export function openNewAccount(){
   openModal('新建账号',html`
-    <div class="infobox">先建一份空配置，再导入抓包文件，凭证会自动填进去。文件名默认用手机号尾号，方便认。</div>
+    <div class="infobox">先建一份空配置，再导入抓包文件，凭证会自动填进去。文件名默认用手机号尾号，方便认。只有「全球通」账号会运行全球通任务，普通账号一律不跑。</div>
     <div class="frow"><label for="naPlat">平台</label>
       <select class="inp inp-md" id="naPlat">
         <option value="qwhdhub">全国签到（签到领流量）</option>
         <option value="BASS">福建活动（养成游戏）</option>
       </select></div>
+    <div class="frow"><label for="naType">账号类型</label><select class="inp inp-md" id="naType"><option value="normal">普通账号</option><option value="global">全球通</option></select></div>
     <div class="frow"><label for="naPhone">手机号</label><input class="inp inp-md" id="naPhone" placeholder="11 位手机号"></div>
     <div class="frow"><label for="naName">文件名</label><input class="inp inp-md" id="naName" placeholder="留空则用尾号，如 3239"></div>
     <div class="frow mt-12"><button type="button" class="btn pri" data-act="save-new-account">创建</button>
       <button type="button" class="btn" data-act="close-modal">取消</button></div>`);
 }
 export async function saveNewAccount(){
-  const r=await act({action:'account_new',plat:V('naPlat'),phone:V('naPhone'),name:V('naName')});
+  const r=await act({action:'account_new',plat:V('naPlat'),phone:V('naPhone'),name:V('naName'),account_type:V('naType')});
   if(r&&r.ok)closeModal();
 }
 
@@ -92,6 +94,7 @@ export function editAccount(file){
   const a=(STATE.raw_accounts||[]).find(x=>x.file===file)||{};
   openModal('编辑账号 · '+file,html`
     <div class="infobox">手机号用于把抓包文件里的凭证归到正确的号上。推送配好后，任一账号失败会通知到手机。<b>推送框留空 = 不修改</b>；要清除请点「清除推送配置」。</div>
+    <div class="frow"><label for="eaType">账号类型</label><select class="inp inp-md" id="eaType"><option value="normal" ${a.account_type!=='global'?'selected':''}>普通账号</option><option value="global" ${a.account_type==='global'?'selected':''}>全球通</option></select></div>
     <div class="frow"><label for="eaPhone">手机号</label><input class="inp inp-md" id="eaPhone" value="${a.phone||''}"></div>
     <div class="frow"><label for="eaBark">Bark 地址</label><input class="inp inp-lg" id="eaBark"
       placeholder="${a.has_bark?'已配置（留空则不修改）':'https://api.day.app/你的key'}"></div>
@@ -104,7 +107,7 @@ export function editAccount(file){
       ${(a.has_bark||a.has_sendkey||a.has_pushplus)?html`<button type="button" class="btn danger" data-act="clear-notify" data-file="${file}">清除推送配置</button>`:''}</div>`);
 }
 export async function saveAccount(file){
-  const body={action:'account_save',file:file,phone:V('eaPhone')};
+  const body={action:'account_save',file:file,phone:V('eaPhone'),account_type:V('eaType')};
   if(V('eaBark'))body.bark_url=V('eaBark');
   if(V('eaKey'))body.serverchan_sendkey=V('eaKey');
   if(V('eaPushplus'))body.pushplus_token=V('eaPushplus');
@@ -144,65 +147,94 @@ export function initBassTab(){
 }
 
 // ---------------- 福建活动各模块渲染 ----------------
+// 抽奖/寻宝状态按手机号后 4 位存；账号已删除时历史状态还留在文件里，界面只显示现有福建账号。
+function liveStateKeys(map){
+  const tails=new Set(((store.state||{}).raw_accounts||[])
+    .filter(a=>a.plat==='BASS').map(a=>String(a.phone||'').replace(/\*/g,'').slice(-4)).filter(Boolean));
+  return Object.keys(map).filter(k=>tails.has(k));
+}
+
+// 有使用门槛的券（满 X 可用 / 满 X 减 Y 等）默认折叠；「无门槛」不算门槛。
+export function hasThreshold(name){
+  const n=String(name||'').replace(/无门槛/g,'');
+  return /满\s*\d|门槛/.test(n);
+}
+
 export function renderLuck(){
   const STATE=store.state||{};
   const box=$('luckBox'); if(!box)return;
   const lk=STATE.luck||{};
-  const keys=Object.keys(lk);
+  const keys=liveStateKeys(lk);
   if(!keys.length){
     setHtml(box,html`<div class="empty">还没有记录。点「只查状态」看剩余次数，或直接「刷任务并抽奖」。</div>`);
     return;
   }
-  setHtml(box,keys.map(k=>{
+  const today=todayLocal();
+  setHtml(box,html`<div class="act-cards">${keys.map(k=>{
     const a=lk[k]||{};
     const ps=a.last_prizes||[];
-    const rows=ps.map(p=>{
+    const rowOf=p=>{
       const isWin=p.name&&p.name.indexOf('谢谢')<0;
       return html`<tr><td>${p.at?p.at.slice(11):''}</td>
         <td class="${isWin?'tone-ok':'tone-sub'}">${isWin?'★ ':''}${p.name||'—'}</td>
         <td class="num">${p.life?p.life+' 天':''}</td></tr>`;
-    });
-    const summary=(a.last_draws!=null)?`　上次抽 ${a.last_draws} 次，中 ${a.last_wins||0} 次`:'';
-    const today=todayLocal();
-    const daySum=(a.day===today&&a.day_draws)?html`　<b>本程序今日抽 ${a.day_draws} 次，中 ${a.day_wins||0} 次</b>`:'';
-    // 和消消乐一致：明细默认折叠，避免一长串「谢谢参与」占满页面；点开才看全部。
-    const wins=ps.filter(p=>p.name&&p.name.indexOf('谢谢')<0).length;
-    const detailLabel=ps.length?html`展开明细（最近 ${ps.length} 次${wins?`，中 ${wins} 次`:''}）`:'';
-    return html`<div class="mt-14">
-      <div class="fbhead"><span>${k} · ${a.phone?mask(a.phone):''}</span><span>剩余次数 <b>${a.surplus!=null?a.surplus:'—'}</b>${daySum}${summary}</span><code>${a.updated||''}</code></div>
+    };
+    const thead=html`<thead><tr><th class="col-time-sm">时间</th><th>奖品</th><th class="col-num num">有效期</th></tr></thead>`;
+    const free=ps.filter(p=>!hasThreshold(p.name)), gated=ps.filter(p=>hasThreshold(p.name));
+    const title=`${k}${a.phone?' · '+mask(a.phone):''}`;
+    const stamp=(a.updated||'').slice(5);
+    if(a.surplus==null&&!ps.length){
+      return html`<article class="act-card compact is-empty"><div class="act-card-head"><span class="acct-name">${title}</span><div class="acct-right"><span class="badge na">未查询</span></div></div></article>`;
+    }
+    const dayOn=a.day===today;
+    const draws=dayOn?(a.day_draws||0):0, wins=dayOn?(a.day_wins||0):(a.last_wins||0);
+    const sur=a.surplus;
+    const badge=draws?html`<span class="badge ok">今日已抽 ${draws} 次</span>`
+      :(sur>0?html`<span class="badge warn">可抽</span>`:html`<span class="badge na">无次数</span>`);
+    const got=ps.filter(p=>p.name&&p.name.indexOf('谢谢')<0).length;
+    return html`<article class="act-card compact">
+      <div class="act-card-head"><span class="acct-name">${title}</span><div class="acct-right">${badge}<span>${stamp}</span></div></div>
+      <div class="act-line">剩 <b>${sur!=null?sur:'—'}</b> 次 · ${dayOn?'今日':'上次'}中奖 <b>${wins}</b> 次</div>
       ${ps.length?html`<details class="act-details">
-        <summary>${detailLabel}</summary>
-        <div class="act-details-body"><div class="tablewrap"><table class="fbtab"><thead><tr><th class="col-time-sm">时间</th><th>奖品</th><th class="col-num num">有效期</th></tr></thead><tbody>${rows}</tbody></table></div></div>
+        <summary>奖品明细（最近 ${ps.length} 次${got?`，中 ${got} 次`:''}）</summary>
+        <div class="act-details-body">${free.length?html`<div class="tablewrap"><table class="fbtab">${thead}<tbody>${free.map(rowOf)}</tbody></table></div>`:html`<div class="muted">没有无门槛奖品</div>`}
+          ${gated.length?html`<details class="act-details"><summary>有门槛（${gated.length}）</summary><div class="tablewrap"><table class="fbtab">${thead}<tbody>${gated.map(rowOf)}</tbody></table></div></details>`:''}</div>
       </details>`:''}
-    </div>`;
-  }));
+    </article>`;
+  })}</div>`);
 }
 
 export function renderXunbao(){
   const STATE=store.state||{};
   const box=$('xunbaoBox'); if(!box)return;
   const xb=STATE.xunbao||{};
-  const keys=Object.keys(xb);
+  const keys=liveStateKeys(xb);
   if(!keys.length){
     setHtml(box,html`<div class="empty">还没有记录。点「只查进度」看走到第几格。</div>`);
     return;
   }
   const today=todayLocal();
-  setHtml(box,keys.map(k=>{
+  setHtml(box,html`<div class="act-cards">${keys.map(k=>{
     const a=xb[k]||{};
     const seq=a.seq||0, total=a.total||29;
     const pct=total?Math.min(100,Math.round(seq/total*100)):0;
-    const daySum=(a.day===today&&a.day_rolls)?html`　<b>本程序今日投 ${a.day_rolls} 次，中 ${a.day_prizes||0} 个</b>`:'';
+    const dayRolls=(a.day===today)?(a.day_rolls||0):0;
     const ps=(a.last_prizes||[]);
     const tasks=(a.tasks||[]);
-    const taskTxt=tasks.length?`任务：${tasks.filter(t=>!t.done).map(t=>t.name).join('、')||'全完成'}`:'';
-    return html`<div class="mt-14">
-      <div class="fbhead"><span>${k} · ${a.phone?mask(a.phone):''}</span><span>进度 <b>第 ${seq}/${total} 格</b> · 骰子 <b>${a.dice!=null?a.dice:'—'}</b>${a.treasure_claim_required?html` · <b class="tone-warn">★ 宝箱待开</b>`:''}${daySum}</span><code>${a.updated||''}</code></div>
+    const pend=tasks.filter(t=>!t.done).map(t=>t.name);
+    const title=`${k}${a.phone?' · '+mask(a.phone):''}`;
+    const badge=a.treasure_claim_required?html`<span class="badge warn">★ 宝箱待开</span>`
+      :(a.dice>0?html`<span class="badge signed">可投 ${a.dice} 次</span>`:html`<span class="badge na">骰子用尽</span>`);
+    return html`<article class="act-card compact">
+      <div class="act-card-head"><span class="acct-name">${title}</span><div class="acct-right">${badge}<span>${(a.updated||'').slice(5)}</span></div></div>
+      <div class="act-line">第 <b>${seq}</b>/${total} 格 · 骰子 <b>${a.dice!=null?a.dice:'—'}</b> · 今日投 <b>${dayRolls}</b></div>
       <div class="pbar"><div class="pbar-fill ok" style="width:${pct}%"></div></div>
-      ${taskTxt?html`<div class="muted">${taskTxt}</div>`:''}
-      ${ps.length?html`<div class="tablewrap"><table class="fbtab"><thead><tr><th>最近到手</th></tr></thead><tbody>${ps.map(n=>html`<tr><td>${n}</td></tr>`)}</tbody></table></div>`:''}
-    </div>`;
-  }));
+      ${pend.length?html`<div class="muted">待做任务：${pend.join('、')}</div>`:''}
+      ${ps.length?html`<details class="act-details"><summary>最近到手（${ps.filter(n=>!hasThreshold(n)).length}）</summary>
+        <div class="act-details-body">${ps.filter(n=>!hasThreshold(n)).map(n=>html`<div class="act-detail-row"><span>${n}</span></div>`)}
+          ${ps.some(hasThreshold)?html`<details class="act-details"><summary>有门槛（${ps.filter(hasThreshold).length}）</summary>${ps.filter(hasThreshold).map(n=>html`<div class="act-detail-row"><span>${n}</span></div>`)}</details>`:''}</div></details>`:''}
+    </article>`;
+  })}</div>`);
 }
 
 export function nextDailyTime(tiers){
@@ -285,7 +317,7 @@ export function renderFlowbank(){
   const badge=s=>s==='1'?html`<span class="badge ok">已完成</span>`
     :(s==='2'?html`<span class="badge warn">进行中</span>`
     :html`<span class="badge signed">可做</span>`);
-  setHtml(box,keys.map(k=>{
+  setHtml(box,html`<div class="act-cards">${keys.map(k=>{
     const acc=fb[k]||{},tasks=acc.tasks||{};
     const ids=Object.keys(tasks).sort((a,b)=>((tasks[a].cycle||9)-(tasks[b].cycle||9)));
     const rows=ids.map(id=>{
@@ -295,11 +327,19 @@ export function renderFlowbank(){
       return html`<tr><td>${t.title||('#'+id)}</td><td>${cyc}</td><td>${flow}</td>
         <td>${badge(t.status)}</td><td><code>${t.last_done||'—'}</code></td><td>${nextRun(t.cycle,t.last_done)}</td></tr>`;
     });
-    return html`<div class="mb-16">
-      <div class="fbhead">${k} · 最后更新 ${acc.updated||'—'}</div>
-      <div class="tablewrap"><table class="fbtab"><thead><tr><th>任务</th><th class="col-state">周期</th><th class="col-num">奖励</th><th class="col-state">状态</th><th class="col-ts">上次完成</th><th class="col-time">下次可做</th></tr></thead>
-      <tbody>${rows}</tbody></table></div></div>`;
-  }));
+    const todo=ids.filter(id=>tasks[id].status!=='1');
+    const mb=todo.reduce((n,id)=>{const t=tasks[id],v=Number(t.flow)||0;return n+(t.unit==='G'?v*1024:v);},0);
+    const mbTxt=mb>=1024?`${+(mb/1024).toFixed(1)}G`:`${mb}MB`;
+    const phone=((STATE.raw_accounts||[]).find(a=>a.plat==='BASS'&&a.key===k)||{}).phone;
+    const done=ids.length-todo.length;
+    return html`<article class="act-card">
+      <div class="act-card-head"><span class="acct-name">${k}${phone?' · '+mask(phone):''}</span>
+        <div class="acct-right"><span class="badge ${todo.length?'signed':'ok'}">${todo.length?`可做 ${todo.length} 项`:'全部完成'}</span><span>${(acc.updated||'—').slice(5)}</span></div></div>
+      <div class="muted">已完成 ${done}/${ids.length}${todo.length?html` · 可得 <b>+${mbTxt}</b>`:''}</div>
+      <details class="act-details"><summary>任务明细（${ids.length} 项）</summary>
+        <div class="tablewrap"><table class="fbtab"><thead><tr><th>任务</th><th class="col-state">周期</th><th class="col-num">奖励</th><th class="col-state">状态</th><th class="col-ts">上次完成</th><th class="col-time">下次可做</th></tr></thead>
+        <tbody>${rows}</tbody></table></div></details></article>`;
+  })}</div>`);
 }
 
 // ---------------- 秒杀状态与时间窗口提醒 ----------------
@@ -344,9 +384,7 @@ export function renderXxl(){
   const box=$('xxlCards'); if(!box)return;
   const xxlMap=STATE.xxl||{};
   const bassAccts=(STATE.raw_accounts||[]).filter(a=>a.plat==='BASS');
-  const seen=new Set(bassAccts.map(a=>a.key));
-  const extra=Object.keys(xxlMap).filter(k=>!seen.has(k)).map(k=>({key:k,phone:(xxlMap[k]||{}).phone||''}));
-  const list=bassAccts.concat(extra);
+  const list=bassAccts;
   if(!list.length){
     setHtml(box,html`<div class="empty">还没有福建活动账号，请先在「凭证与账号」添加。</div>`);
     return;
