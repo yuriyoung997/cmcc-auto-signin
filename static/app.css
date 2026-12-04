@@ -649,3 +649,14 @@ select.inp{cursor:pointer}
 .act-cards>.act-card:has(details[open]){grid-column:1/-1}
 details.bass-adv{border-top:1px solid var(--line);margin:var(--sp-2) 0}
 details.guide p{margin:0 0 var(--sp-2)}
+
+/* ===== 系统开启「减少动态效果」时：停掉脉动 / 淡入 / 骨架屏流光与所有过渡 ===== */
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{
+    animation-duration:.01ms!important;animation-iteration-count:1!important;
+    transition-duration:.01ms!important;transition-delay:0s!important;
+    scroll-behavior:auto!important;
+  }
+  .nav-badge.run,.pill.run .pill-dot,.skel{animation:none!important}
+  .page.on{animation:none!important}
+}
