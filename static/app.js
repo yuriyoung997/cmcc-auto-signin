@@ -48,104 +48,70 @@ export function navTo(p){
 }
 
 let _builtOnce=false,_sig={},_dirtyPages={};
-function sliceSig(k,val){
-  const s=JSON.stringify(val===undefined?null:val);
-  if(_sig[k]===s)return false;
-  _sig[k]=s;
-  return true;
+
+// 渲染切片表：key → 依赖字段 → 渲染函数。page 为 null 表示与当前页无关，任何时候都刷新；
+// 有 page 的切片只在切到该页时才渲染，否则只打脏标记，切回来由 flushPage 补。
+// 新增切片只改这一张表，render / flushPage / renderSmart 都会自动跟上。
+const SLICES=[
+  {key:'env',page:null,
+    deps:S=>[S.env,(S.accounts||[]).length,(S.raw_accounts||[]).length],fn:renderEnv},
+  {key:'badges',page:null,
+    deps:S=>[S.raw_accounts,S.daily,S.xunbao,S.xxl,S.seckill_sessions,S.sched,S.sched_read_ok,S.task],fn:renderNavBadges},
+  {key:'selects',page:null,
+    deps:S=>(S.raw_accounts||[]).map(a=>[a.key,a.file,a.plat,a.phone]),fn:renderSelects},
+  {key:'dash_todo',page:'dash',
+    deps:S=>[S.raw_accounts,S.seckill_sessions,S.daily,S.accounts,S.sched,S.sched_cn],fn:renderTodo},
+  {key:'dash_kpi',page:'dash',
+    deps:S=>[S.stats,S.raw_accounts,S.awards,S.accounts],fn:renderKpiAndCards},
+  {key:'dash_aw',page:'dash',deps:S=>S.awards,fn:renderAwSection},
+  {key:'dash_eff',page:'dash',deps:S=>S.eff,fn:renderEff},
+  {key:'token_accts',page:'token',deps:S=>[S.raw_accounts,S.stats],fn:renderAccounts},
+  {key:'bass',page:'bass',
+    deps:S=>[S.luck,S.daily,S.flowbank,S.xunbao,S.xxl,S.stats,S.policy&&S.policy.xxl],
+    fn:()=>{updateBassFodder();renderFlowbank();renderDaily();renderLuck();renderXunbao();renderXxl();renderPolicy();}},
+  {key:'seckill',page:'seckill',
+    deps:S=>[S.seckill_sessions,S.policy&&S.policy.seckill],
+    fn:()=>{renderPolicy();renderSeckillInfo();}},
+  {key:'sched',page:'sched',deps:S=>[S.sched,S.sched_read_ok],fn:updSched},
+  {key:'settings',page:'settings',
+    deps:S=>[S.policy,S.settings,S.mail],fn:()=>{renderPolicy();renderSettings();}},
+];
+
+function sigOf(s,STATE){
+  const val=s.deps(STATE);
+  return JSON.stringify(val===undefined?null:val);
 }
 
 export function render(){
   const STATE=store.state;
   if(!STATE)return;
   _dirtyPages={};
-  renderEnv();
-  renderNavBadges();
-  renderSelects();
-  renderTodo();
-  renderKpiAndCards();
-  renderAwSection();
-  renderEff();
-  renderAccounts();
-  renderFlowbank();
-  renderDaily();
-  renderLuck();
-  renderXunbao();
-  renderXxl();
-  renderPolicy();
-  renderSettings();
-  renderSeckillInfo();
-  updSched();
+  SLICES.forEach(s=>{s.fn();_sig[s.key]=sigOf(s,STATE);});
   _builtOnce=true;
-  _sig={
-    env:JSON.stringify([STATE.env, (STATE.accounts||[]).length, (STATE.raw_accounts||[]).length]),
-    badges:JSON.stringify([STATE.raw_accounts, STATE.daily, STATE.xunbao, STATE.xxl, STATE.seckill_sessions, STATE.sched, STATE.sched_read_ok, STATE.task]),
-    selects:JSON.stringify((STATE.raw_accounts||[]).map(a=>[a.key,a.file,a.plat,a.phone])),
-    dash_todo:JSON.stringify([STATE.raw_accounts, STATE.seckill_sessions, STATE.daily, STATE.accounts, STATE.sched, STATE.sched_cn]),
-    dash_kpi:JSON.stringify([STATE.stats, STATE.raw_accounts, STATE.awards, STATE.accounts]),
-    dash_aw:JSON.stringify(STATE.awards),
-    dash_eff:JSON.stringify(STATE.eff),
-    token_accts:JSON.stringify([STATE.raw_accounts, STATE.stats]),
-    bass:JSON.stringify([STATE.luck, STATE.daily, STATE.flowbank, STATE.xunbao, STATE.xxl, STATE.stats, STATE.policy&&STATE.policy.xxl]),
-    seckill:JSON.stringify([STATE.seckill_sessions, STATE.policy&&STATE.policy.seckill]),
-    sched:JSON.stringify([STATE.sched, STATE.sched_read_ok]),
-    settings:JSON.stringify([STATE.policy, STATE.settings, STATE.mail])
-  };
 }
 
 export function flushPage(p){
   const STATE=store.state;
   if(!STATE||!_dirtyPages[p])return;
   delete _dirtyPages[p];
-  if(p==='dash'){
-    if(sliceSig('dash_todo',[STATE.raw_accounts, STATE.seckill_sessions, STATE.daily, STATE.accounts, STATE.sched, STATE.sched_cn]))renderTodo();
-    if(sliceSig('dash_kpi',[STATE.stats, STATE.raw_accounts, STATE.awards, STATE.accounts]))renderKpiAndCards();
-    if(sliceSig('dash_aw',STATE.awards))renderAwSection();
-    if(sliceSig('dash_eff',STATE.eff))renderEff();
-  }else if(p==='token'){
-    if(sliceSig('token_accts',[STATE.raw_accounts, STATE.stats]))renderAccounts();
-  }else if(p==='bass'){
-    if(sliceSig('bass',[STATE.luck, STATE.daily, STATE.flowbank, STATE.xunbao, STATE.xxl, STATE.stats, STATE.policy&&STATE.policy.xxl])){
-      updateBassFodder();renderFlowbank();renderDaily();renderLuck();renderXunbao();renderXxl();renderPolicy();
-    }
-  }else if(p==='seckill'){
-    if(sliceSig('seckill',[STATE.seckill_sessions, STATE.policy&&STATE.policy.seckill])){
-      renderPolicy();renderSeckillInfo();
-    }
-  }else if(p==='sched'){
-    if(sliceSig('sched',[STATE.sched, STATE.sched_read_ok]))updSched();
-  }else if(p==='settings'){
-    if(sliceSig('settings',[STATE.policy, STATE.settings, STATE.mail])){renderPolicy();renderSettings();}
-  }
+  SLICES.forEach(s=>{
+    if(s.page!==p)return;
+    const sig=sigOf(s,STATE);
+    if(_sig[s.key]===sig)return;
+    _sig[s.key]=sig;s.fn();
+  });
 }
 
 export function renderSmart(){
   const STATE=store.state;
   if(!STATE)return;
   if(!_builtOnce){render();return;}
-  if(sliceSig('env',[STATE.env, (STATE.accounts||[]).length, (STATE.raw_accounts||[]).length]))renderEnv();
-  if(sliceSig('badges',[STATE.raw_accounts, STATE.daily, STATE.xunbao, STATE.xxl, STATE.seckill_sessions, STATE.sched, STATE.sched_read_ok, STATE.task]))renderNavBadges();
-  if(sliceSig('selects',(STATE.raw_accounts||[]).map(a=>[a.key,a.file,a.plat,a.phone])))renderSelects();
-
-  const checkSlice=(page,key,val,fn)=>{
-    const s=JSON.stringify(val===undefined?null:val);
-    if(_sig[key]===s)return;
-    if(store.activePage===page){_sig[key]=s;fn();}
-    else{_dirtyPages[page]=true;}
-  };
-  checkSlice('dash','dash_todo',[STATE.raw_accounts, STATE.seckill_sessions, STATE.daily, STATE.accounts, STATE.sched, STATE.sched_cn],renderTodo);
-  checkSlice('dash','dash_kpi',[STATE.stats, STATE.raw_accounts, STATE.awards, STATE.accounts],renderKpiAndCards);
-  checkSlice('dash','dash_aw',STATE.awards,renderAwSection);
-  checkSlice('dash','dash_eff',STATE.eff,renderEff);
-  checkSlice('token','token_accts',[STATE.raw_accounts, STATE.stats],renderAccounts);
-  checkSlice('bass','bass',[STATE.luck, STATE.daily, STATE.flowbank, STATE.xunbao, STATE.xxl, STATE.stats, STATE.policy&&STATE.policy.xxl],()=>{
-    updateBassFodder();renderFlowbank();renderDaily();renderLuck();renderXunbao();renderXxl();renderPolicy();
+  SLICES.forEach(s=>{
+    const sig=sigOf(s,STATE);
+    if(_sig[s.key]===sig)return;
+    if(!s.page||store.activePage===s.page){_sig[s.key]=sig;s.fn();}
+    else{_dirtyPages[s.page]=true;}
   });
-  checkSlice('seckill','seckill',[STATE.seckill_sessions, STATE.policy&&STATE.policy.seckill],()=>{
-    renderPolicy();renderSeckillInfo();
-  });
-  checkSlice('sched','sched',[STATE.sched, STATE.sched_read_ok],updSched);
-  checkSlice('settings','settings',[STATE.policy, STATE.settings, STATE.mail],()=>{renderPolicy();renderSettings();});
 }
 
 // ---------------- 统一轮询调度 + 自愈 ----------------

@@ -180,11 +180,23 @@ export function showErr(m){
 }
 export function clearErr(){const b=$('errBox');if(b){b.classList.remove('on');setHtml(b,'');}}
 
+// ---------------- 弹层模态：背景 inert（Tab 走不出去，鼠标也点不到） ----------------
+// aria-modal="true" 只是声明，DOM 上要真的拦住才成立：背景加 inert 后既不可聚焦也不响应点击。
+// 确认框（z-index 130）叠在详情弹层（100）之上时，详情弹层本身也要一并 inert。
+const _MODAL_BG=['.shell','#logDrawer'];
+function syncInert(){
+  const cfmOn=!!($('cfmModal')&&$('cfmModal').classList.contains('on'));
+  const modalOn=!!($('modal')&&$('modal').classList.contains('on'));
+  _MODAL_BG.forEach(sel=>{const el=document.querySelector(sel);if(el)el.toggleAttribute('inert',cfmOn||modalOn);});
+  const m=$('modal');if(m)m.toggleAttribute('inert',cfmOn);
+}
+
 // ---------------- 自定义确认框 & 详情弹层 ----------------
 let _cfmRes=null,_cfmPrevFocus=null;
 export function closeCfm(ok){
   const m=$('cfmModal');if(!m||!m.classList.contains('on'))return;
   m.classList.remove('on');
+  syncInert();
   const res=_cfmRes, prev=_cfmPrevFocus;
   _cfmRes=null;_cfmPrevFocus=null;
   if(prev&&typeof prev.focus==='function'&&document.contains(prev)){try{prev.focus();}catch(_){}}
@@ -202,6 +214,7 @@ export function askConfirm(msg,opts){
   okBtn.textContent=opts.okText||'确定';
   okBtn.className='btn '+(opts.danger?'danger-pri':'pri');
   m.classList.add('on');
+  syncInert();
   try{(opts.danger?cancelBtn:okBtn).focus();}catch(_){}
   return new Promise(resolve=>{
     _cfmRes=resolve;
@@ -215,11 +228,13 @@ let _modalPrevFocus=null;
 export function openModal(title,content){
   _modalPrevFocus=document.activeElement;
   $('mTitle').textContent=title;setHtml('mBody',content);$('modal').classList.add('on');
+  syncInert();
   const x=$('modal').querySelector('.bh .x');if(x)try{x.focus();}catch(_){}
 }
 export function closeModal(){
   const m=$('modal');if(!m||!m.classList.contains('on'))return;
   m.classList.remove('on');setHtml('mBody','');
+  syncInert();
   const prev=_modalPrevFocus;_modalPrevFocus=null;
   if(prev&&typeof prev.focus==='function'&&document.contains(prev)){try{prev.focus();}catch(_){}}
 }
