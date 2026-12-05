@@ -34,7 +34,13 @@ def create_token(path):
     token = secrets.token_urlsafe(32)
     fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f = os.fdopen(fd, "w", encoding="utf-8")
+    except BaseException:
+        os.close(fd)  # fdopen 失败时 fd 仍属于我们；Windows 下不关就删不掉文件
+        path.unlink(missing_ok=True)
+        raise
+    try:
+        with f:
             f.write(token)
     except BaseException:
         path.unlink(missing_ok=True)
