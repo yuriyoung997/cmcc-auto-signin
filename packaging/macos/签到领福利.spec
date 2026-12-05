@@ -35,7 +35,7 @@ for py in sorted(ROOT.glob('*.py')):
     datas.append((str(py), '.'))
 for py in sorted((ROOT / 'cmcc_platform').glob('*.py')):
     datas.append((str(py), 'cmcc_platform'))
-datas += Tree(str(ROOT / 'static'), prefix='static')
+datas.append((str(ROOT / 'static'), 'static'))
 for name in ('app.ico', 'config.example.json', 'config_fj.example.json'):
     src = ROOT / name
     if src.is_file():

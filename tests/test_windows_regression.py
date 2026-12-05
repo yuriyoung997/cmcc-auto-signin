@@ -267,7 +267,7 @@ def test_msvcrt_lock_path_still_used_on_windows(monkeypatch, tmp_path):
         LK_NBLCK=1, LK_UNLCK=2,
         locking=lambda fd, mode, nbytes: calls.append(mode))
     monkeypatch.setitem(sys.modules, "msvcrt", fake)
-    monkeypatch.setattr(common.os, "name", "nt")
+    monkeypatch.setattr(common, "os", types.SimpleNamespace(name="nt", SEEK_END=common.os.SEEK_END))
 
     lock = tmp_path / "state.json"
     with common.file_lock(lock, timeout=1):
@@ -282,7 +282,7 @@ def test_lock_timeout_uses_monotonic(monkeypatch, tmp_path):
 
     fake = types.SimpleNamespace(LK_NBLCK=1, LK_UNLCK=2, locking=locked)
     monkeypatch.setitem(sys.modules, "msvcrt", fake)
-    monkeypatch.setattr(common.os, "name", "nt")
+    monkeypatch.setattr(common, "os", types.SimpleNamespace(name="nt", SEEK_END=common.os.SEEK_END))
     ticks = iter([0.0, 99.0])
     monkeypatch.setattr(common.time, "monotonic", lambda: next(ticks))
     monkeypatch.setattr(common.time, "sleep",
