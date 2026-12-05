@@ -35,6 +35,9 @@ class TestSchedState(unittest.TestCase):
     """定时任务页要显示系统里的真实状态。"""
 
     def setUp(self):
+        p = mock.patch.object(dashboard, "IS_WIN", True)
+        p.start()
+        self.addCleanup(p.stop)
         with dashboard._SCHED_LOCK:
             dashboard._SCHED_CACHE["at"] = 0.0
             dashboard._SCHED_CACHE["data"] = []
@@ -239,7 +242,8 @@ class TestSchedPlan(unittest.TestCase):
         real = dashboard.RUNNER
         dashboard.RUNNER = FakeRunner()
         try:
-            r = dashboard.do_action({"action": "sched_apply_all"})
+            with mock.patch.object(dashboard, "IS_WIN", True):
+                r = dashboard.do_action({"action": "sched_apply_all"})
         finally:
             dashboard.RUNNER = real
         self.assertTrue(r["ok"])

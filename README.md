@@ -648,8 +648,8 @@ python cmcc_xiaoxiaole.py --config configs_fj/fj1.json --detect-level --times 5
 ## 开发与测试
 
 ```bash
-pip install -r requirements.txt
-python -m unittest discover -s tests -v      # 900+ 用例，覆盖业务、多平台适配、安全与界面
+pip install -r requirements.txt pytest pyyaml
+python -m pytest -q                          # 900+ 用例，覆盖业务、多平台适配、安全与界面
 pip install ruff && ruff check .             # Python 代码检查（规则见 pyproject.toml）
 npm ci && npm run lint:js && npm run test:js # 前端 ESLint 规则检查 + jsdom 行为测试
 python tests/browser_smoke.py                # 可选：真实浏览器冒烟（需 playwright）

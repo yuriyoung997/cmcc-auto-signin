@@ -19,7 +19,7 @@ cd "$ROOT"
 ARCH="${1:-${CMCC_MACOS_ARCH:-$(uname -m)}}"
 case "$ARCH" in
   arm64|x86_64) ;;
-  *) echo "错误：架构只能是 arm64 或 x86_64（收到：$ARCH）" >&2; exit 2 ;;
+  *) echo "错误：架构只能是 arm64 或 x86_64（收到：${ARCH}）" >&2; exit 2 ;;
 esac
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
@@ -29,7 +29,7 @@ fi
 
 PYTHON="${PYTHON:-python3}"
 if ! command -v "$PYTHON" >/dev/null 2>&1; then
-  echo "错误：找不到 $PYTHON，请先安装 Python 3.9+。" >&2
+  echo "错误：找不到 ${PYTHON}，请先安装 Python 3.9+。" >&2
   exit 2
 fi
 
@@ -46,7 +46,7 @@ PY
 PYBIN="$("$PYTHON" -c 'import sys; print(sys.executable)')"
 PY_ARCHS="$(lipo -archs "$PYBIN" 2>/dev/null || true)"
 if [[ -n "$PY_ARCHS" && " $PY_ARCHS " != *" $ARCH "* ]]; then
-  echo "错误：当前 Python 只有 [$PY_ARCHS]，不含目标架构 $ARCH。" >&2
+  echo "错误：当前 Python 只有 [${PY_ARCHS}]，不含目标架构 ${ARCH}。" >&2
   echo "      arm64 用 macos-15 runner，x86_64 用 macos-15-intel runner。" >&2
   exit 2
 fi
@@ -74,7 +74,7 @@ if [[ ! -f "$ICON" && -f "$ROOT/app.ico" ]]; then
   fi
 fi
 
-echo "==> PyInstaller 构建（arch=$ARCH）"
+echo "==> PyInstaller 构建（arch=${ARCH}）"
 CMCC_MACOS_ARCH="$ARCH" CMCC_MACOS_ICON="$ICON" \
   "$PYTHON" -m PyInstaller --noconfirm --clean \
   --distpath "$DIST" --workpath "$WORK" \
