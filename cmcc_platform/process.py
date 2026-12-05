@@ -25,9 +25,16 @@ def pythonw():
     return str(candidate) if candidate.exists() else sys.executable
 
 
-def terminate(proc, timeout=5):
-    """Request termination, then force termination if the child does not exit."""
-    if proc.poll() is not None:
+def terminate(proc, timeout=5, windows=None):
+    """Stop the Windows process tree as before; terminate a Unix child gracefully."""
+    if windows is None:
+        windows = sys.platform == "win32"
+    if windows:
+        try:
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                           capture_output=True, timeout=15, creationflags=NO_WINDOW)
+        except Exception:
+            proc.kill()
         return
     proc.terminate()
     try:
