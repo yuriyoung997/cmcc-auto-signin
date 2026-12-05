@@ -2,7 +2,7 @@
 
 按版本倒序记录。版本号与 git tag 一致；控制台左下角显示当前版本，点它可检查更新。
 
-## 未发布（Unreleased）
+## v1.6.0 (2026-12-05)
 
 - 平台适配层：新增 `cmcc_platform/`，把计划任务、解释器/进程、数据目录从业务脚本中拆出。Windows 继续使用任务计划与原有批处理，行为不变；macOS 走 launchd，Linux 走用户级 systemd，Docker 使用进程内调度循环。业务脚本不再直接调用 PowerShell、`schtasks`、`taskkill` 或 `pythonw`。
 - 数据目录：统一由 `CMCC_DATA_DIR` 覆盖。Windows 仍沿用程序目录；macOS 打包版落到 `~/Library/Application Support/中国移动自动签到`；Linux 按 XDG 规则；Docker 固定 `/data`。旧版 `gui_data/`、`configs/` 原地兼容，不自动迁移。
