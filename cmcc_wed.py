@@ -344,6 +344,9 @@ def main() -> int:
     ap.add_argument("--no-claim", action="store_true", help="不领取已集齐奖励")
     ap.add_argument("--max-draws", type=int, default=30, help="单次最多抽奖次数")
     args = ap.parse_args()
+    from features import blocked
+    if blocked("wed"):
+        return 0
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s [%(levelname)s] %(message)s",
                         datefmt="%H:%M:%S")
