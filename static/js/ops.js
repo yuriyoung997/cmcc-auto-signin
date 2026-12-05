@@ -375,6 +375,23 @@ export function initHarDrop(){
   });
 }
 
+export function importHarPaste(){
+  const ta=$('harPaste');
+  const text=(ta&&ta.value||'').trim();
+  if(!text){toast('请先把 HAR 文本粘贴到输入框',true);return;}
+  if(text[0]!=='{'&&text[0]!=='['){toast('内容不像 HAR（应以 { 开头的 JSON）；零散的 Cookie / JSESSIONID 无法验证归属，请粘贴完整 HAR',true);return;}
+  if(harBusy){toast('上一份抓包文件还在导入，请等下方出报告后再点',true);return;}
+  harBusy=true;
+  const el=$('harOut');
+  if(el){setHidden(el,false);setHtml(el,html`<div class="muted">正在解析粘贴内容并实测登录，请稍候…</div>`);}
+  const key=V('harKey');
+  return act({action:'har_import',har:text,...(key?{key}:{})},r=>{
+    harBusy=false;
+    if(r&&r.ok&&ta)ta.value='';
+    afterHar(r);
+  });
+}
+
 export function importHar(){
   const inp=$('harFile');
   const f=(inp&&inp.files&&inp.files[0])||_droppedHarFile;

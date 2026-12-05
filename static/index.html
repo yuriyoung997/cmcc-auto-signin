@@ -161,6 +161,12 @@
             <select class="inp inp-md" id="harKey" title="选择供核对的账号，服务器回显的号码必须匹配"></select>
             <button type="button" class="btn pri sm" id="btnHarImport" data-nobusy data-act="import-har">导入所选文件</button>
           </div>
+          <details class="guide" id="harPasteBox">
+            <summary>没法传文件？直接粘贴 HAR 内容（Docker / NAS / 手机浏览器适用）</summary>
+            <p class="hint">在抓包 App 里复制整份 HAR 的文本（以 <code>{"log"</code> 开头），粘贴到下面。与上传文件走同一套校验：必须能从响应里确认手机号归属并实测登录成功才会写入；只贴 JSESSIONID / Cookie 等零散字段无法验证归属，不会被接受。</p>
+            <textarea class="inp" id="harPaste" rows="6" spellcheck="false" autocomplete="off" aria-label="粘贴 HAR 文本" placeholder='{"log": {"entries": [ ... ]}}'></textarea>
+            <div class="frow"><button type="button" class="btn pri sm" data-nobusy data-act="import-har-paste">导入粘贴内容</button></div>
+          </details>
           <div class="frow">
             <span class="flbl">自动查找</span>
             <button type="button" class="btn sm" data-nobusy data-act="har-scan">扫描并导入（项目 / 下载 / 微信）</button>
