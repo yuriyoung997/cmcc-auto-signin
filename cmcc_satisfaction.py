@@ -220,6 +220,9 @@ def run(cfg: dict, *, bearer: str, dry_run: bool = False,
 
 
 def main() -> int:
+    from features import blocked
+    if blocked("satisfaction"):
+        return 0
     ap = argparse.ArgumentParser(description="全国满意度2026 评价送流量（集团渠道）")
     ap.add_argument("--config", default="config.json", help="配置文件（读 phone / bearer）")
     ap.add_argument("--bearer", default=None, help="BASS H5 Bearer（36 位 UUID）")

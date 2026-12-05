@@ -187,8 +187,12 @@ with sync_playwright() as p:
     check("消消乐状态卡片区存在", page.eval_on_selector_all("#xxlCards", "e=>e.length") == 1)
     page.click('#bassTabs button[data-bt="all"]')
 
-    # 喂到用完：勾上就置灰轮数框，不用手填
+    # 喂到用完：勾上就置灰轮数框，不用手填。
+    # 「高级选项」默认折叠（details.bass-adv），先展开才能点到里面的 #bFeedAll / #bFeed
     page.wait_for_timeout(150)
+    page.click("details.bass-adv summary")
+    page.wait_for_timeout(150)
+    check("高级选项已展开", page.eval_on_selector("details.bass-adv", "e=>e.open"))
     page.check("#bFeedAll")
     check("喂到用完置灰轮数框", page.eval_on_selector("#bFeed", "e=>e.disabled"))
     page.uncheck("#bFeedAll")

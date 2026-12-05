@@ -372,6 +372,9 @@ def run_one(tag, phone_hint, tok, args):
 # ---------------------------------------------------------------- 入口
 
 def main():
+    from features import blocked
+    if blocked("luck"):
+        return 0
     ap = argparse.ArgumentParser(description="优惠专区转盘抽奖")
     ap.add_argument("--key", default=None, help="只跑某个 configs_fj 配置，如 fj2")
     ap.add_argument("--har", default=None, help="用 HAR 里的会话（兜底），不指定则读配置里的 bearer")

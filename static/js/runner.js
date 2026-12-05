@@ -3,6 +3,12 @@ import {
   colorize, copyText, toast, askConfirm, act,
 } from './core.js';
 
+// 系统开启「减少动态效果」时不要平滑滚动，避免强制位移引发不适
+function scrollBehavior(){
+  try{return window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth';}
+  catch(_){return 'smooth';}
+}
+
 // ---------------- 结构化执行结果区捕获机（防抢跑） ----------------
 let CAP=null;
 export function getCap(){return CAP;}
@@ -12,7 +18,7 @@ export function capStart(kind,then){
   const box=$(kind+'Box');
   if(box){
     setHtml(box,html`<div class="outbox"><div class="outbox-head"><span class="ob-badge run">执行中</span><span class="h">已发出执行请求 · 正在执行中…（完成后这里显示输出）</span></div></div>`);
-    try{box.scrollIntoView({behavior:'smooth',block:'nearest'});}catch(_){}
+    try{box.scrollIntoView({behavior:scrollBehavior(),block:'nearest'});}catch(_){}
   }
 }
 export function capArm(r){
