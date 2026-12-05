@@ -28,6 +28,17 @@ import {
 } from './js/logs.js';
 import { renderVersion, gotoAbout, checkUpdate, skipUpdate, toggleAutoUpdate, initUpdate } from './js/update.js';
 
+// 面包屑拆成「前缀 + 当前页名」两段：手机端由 CSS 隐藏前缀，桌面端保持完整文案
+export function setPageTitle(p){
+  const pt=$('pageTitle');
+  if(!pt)return;
+  const pre=document.createElement('span');
+  pre.className='crumb-prefix';pre.textContent='签到控制台 / ';
+  const cur=document.createElement('span');
+  cur.textContent=TITLES[p]||'';
+  pt.textContent='';pt.appendChild(pre);pt.appendChild(cur);
+}
+
 // ---------------- 页面路由 & 分片按需渲染 ----------------
 export function nav(b){
   if(!b)return;
@@ -38,7 +49,7 @@ export function nav(b){
   const p=b.dataset.p;
   store.activePage=p;
   $('p-'+p).classList.add('on');
-  $('pageTitle').textContent='签到控制台 / '+(TITLES[p]||'');
+  setPageTitle(p);
   flushPage(p);
   try{history.replaceState(null,'','#'+p);}catch(_){}
 }
@@ -107,6 +118,8 @@ export function renderSmart(){
   if(!STATE)return;
   if(!_builtOnce){render();return;}
   SLICES.forEach(s=>{
+    // 非当前页且已标脏的切片不必再算签名：切回来时 flushPage 会按最新状态比对
+    if(s.page&&s.page!==store.activePage&&_dirtyPages[s.page])return;
     const sig=sigOf(s,STATE);
     if(_sig[s.key]===sig)return;
     if(!s.page||store.activePage===s.page){_sig[s.key]=sig;s.fn();}
@@ -290,6 +303,7 @@ export function boot(opts={}){
 
   const h=(typeof location!=='undefined'&&location.hash)?location.hash.slice(1):'';
   if(h)navTo(h);
+  else setPageTitle(store.activePage||'dash');   // 无 hash 直达时也要拆好面包屑（手机端隐藏前缀）
 
   if(typeof window!=='undefined'){
     window.__cmcc={
