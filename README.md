@@ -1,17 +1,17 @@
 # 中国移动自动领福利助手（福建版） · cmcc-auto-signin
 
 > 全国签到秒杀通用 + 福建活动深度全覆盖：每日签到、养成喂养、消消乐、寻宝抽奖、手气红包与 12:00 秒杀全自动托管。
-> 开箱即用桌面控制台 · 多账号并发 · 计划任务 · 邮箱自动收 HAR · 异常合并推送。
+> 开箱即用桌面控制台 · 多平台支持（Windows 已验证；macOS / Linux / Docker 为 Beta） · 多账号并发 · 计划任务 · 邮箱自动收 HAR · 异常合并推送。
 
 [![Python](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows-lightgrey.svg)]()
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20(Beta)%20%7C%20Linux%20(Beta)%20%7C%20Docker%20(Beta)-lightgrey.svg)](#多平台支持)
 
 ---
 
 **目录**
 
-- 日常用：[功能一览](#功能一览) · [快速开始](#快速开始) · [图形控制台](#图形控制台) · [定时任务](#定时任务) · [停止与卸载](#停止与卸载)
+- 日常用：[功能一览](#功能一览) · [多平台支持](#多平台支持) · [快速开始](#快速开始) · [图形控制台](#图形控制台) · [定时任务](#定时任务) · [停止与卸载](#停止与卸载)
 - 活动与玩法：[秒杀抢券](#秒杀抢券每天-1200-抢-1-元话费券) · [功能详解](#功能详解)
 - 运维与排障：[Token 获取与刷新](#token-获取与刷新) · [设置与推送](#设置与推送) · [安全与性质说明](#安全与性质说明) · [已知限制](#已知限制)
 - 开发与参考：[目录结构](#目录结构) · [常用参数](#常用参数) · [数据与接口文档](#数据与接口文档) · [开发与测试](#开发与测试)
@@ -49,7 +49,7 @@
 
 > **登录态寿命**：所有链路的根是 `app_token`（`JSESSIONID=…`），寿命是服务端单次签发的随机值（实测 10 分钟 ~ 11 小时不等）。**目前没有可用的自动续期接口**：2026-12-04 复测缓存 jwt 与新鲜 app_token 两条路都返回「APP登录状态已过期」，`nguac/model/sso/jsession` 的 `authCode` 只用于灵犀 AI 聊天，不是续期口子。每个号需在有效期内重新抓包导入后再跑；福建 Bearer（`pageInit` 的 `sso.token`）无法由 `app_token` 换出，需单独抓。周三充值日里的「7日打卡」由 `cmcc_wed.py` 负责（`signFinishTask` 上报首个待做打卡任务并回读），与 COC `dailyLoginEvent` 不是同一个活动。
 
-> 日常只需双击 `签到领福利.exe`，其余章节用于排障与进阶配置。
+> Windows 日常只需双击 `签到领福利.exe`，macOS / Linux / Docker 部署见下方「多平台支持」，其余章节用于排障与进阶配置。
 
 ---
 
@@ -75,9 +75,13 @@
 各平台安装、运行与验证清单见 [docs/README_PLATFORMS.md](docs/README_PLATFORMS.md)；[macOS](docs/platform/macos.md) · [Linux](docs/platform/linux.md) · [Docker](docs/platform/docker.md) · [发布流程](docs/release/RELEASING.md)。
 控制台默认只监听 127.0.0.1；非回环监听必须启用 token 认证，否则拒绝启动。
 
+---
+
 ## 快速开始
 
-> **开箱即用（推荐）**：普通用户可直接前往仓库右侧 **Releases** 下载最新的 `cmcc-auto-signin-v*-win64.zip`，解压后双击 `签到领福利.exe` 即可使用（无需安装 Python；仅注册 Windows 计划任务时需安装 Python 3.9+）。
+> **开箱即用（推荐）**：Windows 用户可直接前往仓库右侧 **Releases** 下载最新的 `cmcc-auto-signin-v*-win64.zip`，解压后双击 `签到领福利.exe` 即可使用（无需安装 Python；仅注册 Windows 计划任务时需安装 Python 3.9+）。
+
+> **其他平台（Beta，未真机验证）**：macOS（arm64 / x86_64 `.dmg`）、Linux（x64 / arm64 无头版 `.tar.gz`）与 Docker（`docker-compose.yml`）安装与运行方式见 [docs/README_PLATFORMS.md](docs/README_PLATFORMS.md)。
 
 > **运行环境说明**：双击 `签到领福利.exe` 在界面里点按钮时，任务脚本由 exe 自带运行时解释执行（`--run-script`），**不需要本机安装 Python**，只需确保 exe 与 `cmcc_*.py`、`static/` 在同一目录。但如果要使用 **Windows 计划任务**（`run_*.bat`）或双击 `run_gui.bat` 在浏览器运行，电脑上仍需安装 Python 3.9+ 与 `requests` 等依赖。
 
@@ -198,7 +202,9 @@ dist\签到领福利.exe → 复制到项目根目录
 
 ## 定时任务
 
-推荐注册以下三个 Windows 计划任务（已精简，原来的 8 个合并/删除）：
+不同平台的后台调度由 `cmcc_platform/scheduler.py` 统一适配：Windows 走任务计划程序、macOS 走 `launchd`、Linux 走 `systemd --user`（无 systemd 时可用 cron 兜底）、Docker 走容器内调度循环（详见 [docs/README_PLATFORMS.md](docs/README_PLATFORMS.md)）。
+
+Windows 推荐注册以下三个计划任务（已精简，原来的 8 个合并/删除）：
 
 | 任务 | 时间 | 脚本 | 作用 |
 |---|---|---|---|
@@ -260,7 +266,7 @@ Register-ScheduledTask -TaskName "MobileDailyReward" -Action $a2 -Trigger $t2 -F
 
 ## 停止与卸载
 
-本项目没有后台常驻守护进程（daemon），实时任务由图形控制台或命令行触发，后台自动化全部依赖上面 3 个 Windows 计划任务。
+Windows 桌面版没有后台常驻守护进程（daemon），实时任务由图形控制台或命令行触发，后台自动化全部依赖上面 3 个 Windows 计划任务（macOS `launchd` / Linux `systemd --user` / Docker 容器的停止与清理方式见 `docs/platform/`）。
 
 ### 1. 停止正在运行的任务
 
@@ -498,7 +504,7 @@ python pull_token_phone.py --save     # Android Termux
 
 ## 安全与性质说明
 
-- `configs/`、`configs_fj/` 包含账号凭证，**切勿外传**；控制台仅监听 `127.0.0.1`。
+- `configs/`、`configs_fj/` 包含账号凭证，**切勿外传**；控制台默认仅监听 `127.0.0.1`，非回环监听必须配置 Bearer token（`CMCC_DASH_TOKEN` 或 `CMCC_DASH_TOKEN_FILE`）并校验显式 Host/Origin 白名单，未配置认证拒绝启动（详见 [docs/README_PLATFORMS.md](docs/README_PLATFORMS.md#4-远程控制台安全)）。
 - **不要使用 GitHub Actions 运行签到任务**（避免将个人凭证上传至第三方环境）。
 - **空报浏览**（`--tasks` / `--fb-tasks` / 抽奖 `doTask`）属跳过真实浏览的上报行为，默认不勾选，界面带 ⚠ 提示。
 - **消消乐**：模拟通关成绩上报，与签到主流程独立。
@@ -532,6 +538,9 @@ python pull_token_phone.py --save     # Android Termux
 ├── run_mail_watch.bat      定时查收邮箱 HAR 附件并自动导入（每 10 分钟）
 ├── run_hidden.py           无窗口启动器（计划任务用它跑 bat，不再闪黑窗口）
 ├── common.py               共用基础设施：原子写、文件锁、通知、会话、接口调用、日志轮转
+├── features.py             开发中功能清单与 CMCC_ENABLE_WIP 显式启用开关
+├── webauth.py              非回环绑定认证：Bearer token、Host/Origin 白名单校验
+├── cmcc_platform/          跨平台适配层（paths / process / scheduler / docker_runner）
 ├── disk_imports.py         冻结环境下优先从磁盘加载项目 .py 模块
 ├── run_all.py              批量调度（多账号并发、失败推送、日志轮转）
 ├── cmcc_sign.py            qwhdhub 签到（全国）
@@ -567,6 +576,11 @@ python pull_token_phone.py --save     # Android Termux
 │       ├── logs.js         实时日志过滤、复制与迷你抽屉
 │       └── update.js       版本显示与 GitHub Releases 更新检测
 ├── app_desktop.py          桌面版入口（pywebview 原生窗口 + --run-script 调度）
+├── headless.py             无头 Web 控制台入口（Linux / Docker 使用）
+├── Dockerfile              多架构无头镜像定义（linux/amd64、linux/arm64）
+├── docker-compose.yml      容器编排（dashboard + scheduler 共享 /data）
+├── packaging/              跨平台打包脚本与配置（macos/ .app+DMG；linux/ onedir+systemd）
+├── tools/                  版本校验（check_version.py）等工程脚本
 ├── pull_token_phone.py     手机一键登录换 BASS token（免抓包）
 ├── pull_token_iphone.js    同上，iPhone Scriptable 版
 ├── probe_fj.py             只读探测 BASS 接口
@@ -575,7 +589,7 @@ python pull_token_phone.py --save     # Android Termux
 ├── eslint.config.mjs       前端 ESLint 9 规则（ESM、安全模板与样式约束）
 ├── package.json            前端 lint:js / test:js 脚本与开发依赖
 ├── tests/                  单元、回归与前端行为测试（含 tests/frontend/，全部用假响应）
-├── docs/                   接口文档（qwhdhub / 秒杀 / 周三充值日 / BASS）
+├── docs/                   接口文档、多平台部署指南（platform/）与发布流程（release/）
 ├── configs/                真实 qwhdhub 配置（不入库）
 ├── configs_fj/             真实 BASS 配置（不入库）
 ├── gui_data/               运行状态与统计（不入库）
@@ -621,8 +635,9 @@ python cmcc_xiaoxiaole.py --config configs_fj/fj1.json --detect-level --times 5
 
 > 统计口径：流量只计入**带 MB/GB 的奖品**（话费券不计入）；喂养单列 `feeds`。
 
-### 接口文档（[docs/](docs/)）
+### 文档索引（[docs/](docs/)）
 
+- **多平台与发布**：[docs/README_PLATFORMS.md](docs/README_PLATFORMS.md)（多平台安装、远程安全与验证清单） · [docs/CONTRIBUTING_PLATFORM.md](docs/CONTRIBUTING_PLATFORM.md)（适配层契约） · [docs/release/RELEASING.md](docs/release/RELEASING.md)（多平台发布与人工审批流程）
 - [docs/qwhdhub.md](docs/qwhdhub.md) —— 全国签到平台端点与凭证获取
 - [docs/bass.md](docs/bass.md) —— 福建站养成游戏、流量银行、抽奖、消消乐、手气红包拆包（含 APP / 小程序双 token 分工与实测失败码）
 - [docs/seckill.md](docs/seckill.md) —— 每周秒杀接口细节
@@ -634,13 +649,16 @@ python cmcc_xiaoxiaole.py --config configs_fj/fj1.json --detect-level --times 5
 
 ```bash
 pip install -r requirements.txt
-python -m unittest discover -s tests -v      # 约 500 个用例，覆盖全部业务、安全与界面
+python -m unittest discover -s tests -v      # 900+ 用例，覆盖业务、多平台适配、安全与界面
 pip install ruff && ruff check .             # Python 代码检查（规则见 pyproject.toml）
 npm ci && npm run lint:js && npm run test:js # 前端 ESLint 规则检查 + jsdom 行为测试
 python tests/browser_smoke.py                # 可选：真实浏览器冒烟（需 playwright）
 ```
 
-所有单元测试均使用临时目录与假响应，**不读取 `configs/`、不发起任何真实网络请求**。`tests/_guard.py` 通过审计钩子硬性禁止测试写入真实的 `gui_data/`、`configs/`、`configs_fj/` 与凭证缓存，任何遗漏都会直接报错。仓库配置了仅用于跑测试的 GitHub Actions（`.github/workflows/tests.yml`：单元测试覆盖 Windows + Linux × Python 3.9/3.12，另设 `ruff` 代码检查与 `js-lint` 前端 ESLint + 行为测试 job）。
+所有单元测试均使用临时目录与假响应，**不读取 `configs/`、不发起任何真实网络请求**。`tests/_guard.py` 通过审计钩子硬性禁止测试写入真实的 `gui_data/`、`configs/`、`configs_fj/` 与凭证缓存，任何遗漏都会直接报错。仓库配置了仅用于测试和构建产物的 GitHub Actions：
+
+- `.github/workflows/tests.yml`：单元测试覆盖 Windows / Linux（x64、arm64）/ macOS（arm64、x86_64）共 5 个 runner × Python 3.9/3.12，另设 `ruff` 代码检查与 `js-lint` 前端 ESLint + 行为测试 job。
+- `.github/workflows/release.yml`：构建 Windows x64、macOS arm64/x86_64、Linux x64/arm64 产物与 Docker 多架构镜像并生成 `SHA256SUMS.txt`；默认仅上传 artifact，正式发布需手动勾选并经 `release` environment 人工审批（详见 [docs/release/RELEASING.md](docs/release/RELEASING.md)）。
 
 - `tests/test_regressions.py`：覆盖真实修复过的回归缺陷（保活参数丢失、消消乐退出码、HAR 签发时刻跨号污染、并发写状态冲突、路径穿越与跨站请求、冻结态计划任务解释器、停止按钮终止孙子进程、首屏阻塞、全新安装建号等）。
 - `tests/test_ui.py`：守卫前端界面契约（中文标题、待办条、真实任务状态、不暴露命令行参数、消消乐默认不勾、忙时按钮置灰、ES 模块分层与 `data-act` 委托完整性、无内联事件与裸 HTML 拼接、`rem` 缩放与外观弹层契约等）。

@@ -175,6 +175,7 @@ CMCC_ENABLE_WIP='*' python run_all.py           # 全部开启（仅开发者使
 | `cut` | 福建砍价 |
 | `fjclock` | 天天打卡 |
 | `coc` | 周三充值日 7 日打卡 |
+| `wed` | 周三充值日 |
 | `qqt` | 全球通 |
 | `satisfaction` | 满意度 |
 | `flipcard` | 漳州翻卡 |
@@ -184,8 +185,10 @@ CMCC_ENABLE_WIP='*' python run_all.py           # 全部开启（仅开发者使
 
 ## 7. 已知限制
 
-- **发布流水线仍只产出 Windows x64**：macOS/Linux 打包脚本已就绪，Dockerfile 已就绪，
-  但 `.github/workflows/release.yml` 尚未扩展多平台产物与统一 `SHA256SUMS.txt`。
+- **发布流水线（`release.yml`）已扩展至多平台**：产出 Windows x64、macOS arm64/x86_64、
+  Linux x64/arm64 与统一 `SHA256SUMS.txt`，并做 Docker 多架构构建检查；默认不自动发布，
+  正式发布需经 `release` environment 人工审批（见 [release/RELEASING.md](release/RELEASING.md)）。
+  除 Windows 外均为 Beta（未真机验证）。
 - **macOS**：打包版配置目录尚未完全移出 app 包，定时任务入口与 Gatekeeper 流程待实机确认。
 - **Linux**：用户级 systemd 需要用户会话；不登录常驻要 `loginctl enable-linger`；
   服务器为 UTC 时需设 `Asia/Shanghai`，否则 11:40 会偏移。

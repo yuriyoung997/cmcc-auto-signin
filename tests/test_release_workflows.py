@@ -83,6 +83,8 @@ class WorkflowStructureTest(unittest.TestCase):
         self.assertEqual(self.on["push"]["tags"], ["v*"])
         inputs = self.on["workflow_dispatch"]["inputs"]
         self.assertIn("tag", inputs)
+        self.assertIn("ref", inputs)
+        self.assertEqual(inputs["ref"]["default"], "")
         self.assertIn("publish", inputs)
         self.assertIn("push_docker", inputs)
         self.assertIn("registry", inputs)
@@ -114,6 +116,10 @@ class WorkflowStructureTest(unittest.TestCase):
         self.assertIn("inputs.push_docker", self.jobs["publish-docker"]["if"])
         self.assertEqual(self.jobs["publish-release"]["environment"], "release")
         self.assertEqual(self.jobs["publish-docker"]["environment"], "release")
+        meta_text = run_text(self.jobs["meta"])
+        self.assertIn("INPUT_REF", meta_text)
+        self.assertIn("INPUT_PUBLISH", meta_text)
+        self.assertIn("INPUT_PUSH_DOCKER", meta_text)
 
 
 class PermissionsTest(unittest.TestCase):
@@ -169,8 +175,11 @@ class PlatformMatrixTest(unittest.TestCase):
     def test_windows_uses_existing_spec(self):
         job = self.jobs["build-windows"]
         self.assertEqual(job["runs-on"], "windows-latest")
-        self.assertIn("签到领福利.spec", run_text(job))
-        self.assertIn("PyInstaller", run_text(job))
+        text = run_text(job)
+        self.assertIn("签到领福利.spec", text)
+        self.assertIn("PyInstaller", text)
+        for required in ("cmcc_platform", "webauth.py", "features.py", "headless.py"):
+            self.assertIn(required, text)
 
     def test_macos_both_arches(self):
         job = self.jobs["build-macos"]
