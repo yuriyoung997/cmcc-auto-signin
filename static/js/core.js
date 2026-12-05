@@ -259,6 +259,12 @@ export function applyTheme(theme){
   const b=$('btnTheme');
   if(b)b.textContent=theme==='light'?'☾ 切换为深色主题':'☀ 切换为浅色主题';
 }
+function _storedTheme(){
+  try{const t=localStorage.getItem('cmcc_theme');return (t==='light'||t==='dark')?t:'';}catch(_){return '';}
+}
+function _systemTheme(){
+  try{return window.matchMedia&&window.matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';}catch(_){return 'dark';}
+}
 export function toggleTheme(){
   const cur=document.documentElement.dataset.theme==='light'?'light':'dark';
   const nxt=cur==='light'?'dark':'light';
@@ -286,7 +292,8 @@ export function zoomReset(){
 
 let _coreUiBound=false;
 export function initCoreUi(){
-  applyTheme(document.documentElement.dataset.theme==='light'?'light':'dark');
+  // 本地没有明确选择过主题时，首屏跟随系统 prefers-color-scheme；手动切换后由 toggleTheme 持久化
+  applyTheme(_storedTheme()||_systemTheme());
   try{ZOOM=Math.min(1.6,Math.max(0.8,Number(localStorage.getItem('cmcc_zoom'))||1));}catch(_){ZOOM=1;}
   applyZoom();
   if(_coreUiBound)return;
