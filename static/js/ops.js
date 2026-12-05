@@ -2,6 +2,7 @@ import {
   $, V, store, hooks, numVal, html, joinHtml, setHtml, setHidden,
   colorize, copyText, toast, showErr, clearErr, askConfirm, openModal, act,
 } from './core.js';
+import { clearModalErr } from './activities.js';
 
 // ---------------- 定时任务：真实状态表 & 日志弹层 ----------------
 export const SCHED=[
@@ -25,13 +26,14 @@ export function codeText(c,kind){
 
 export function buildSched(){
   const box=$('schedBox'); if(!box||box.dataset.done)return;
-  setHtml(box,html`<div class="tablewrap"><table class="stab"><thead><tr><th>任务</th>
-    <th class="col-time">触发时刻</th><th class="col-state">状态</th>
-    <th class="col-next">下次运行</th><th class="col-last">上次结果</th><th class="col-ops">操作</th></tr></thead><tbody>${
+  setHtml(box,html`<div class="tablewrap" tabindex="0" role="region" aria-label="Windows 计划任务状态"><table class="stab"><caption class="sr-only">Windows 计划任务：任务、触发时刻、状态、下次运行、上次结果与操作</caption><thead><tr><th scope="col">任务</th>
+    <th scope="col" class="col-time">触发时刻</th><th scope="col" class="col-state">状态</th>
+    <th scope="col" class="col-next">下次运行</th><th scope="col" class="col-last">上次结果</th><th scope="col" class="col-ops">操作</th></tr></thead><tbody>${
     SCHED.map(t=>html`<tr>
       <td><div class="nm">${t.cn}${t.interval?html`<span class="sched-tag" title="重复型任务：触发时刻表示起点">${t.interval}</span>`:''}</div><div class="sub">${t.desc}</div>
           <div class="sub" title="Windows 计划任务名与启动脚本">${t.name} · ${t.bat}</div></td>
       <td><input class="inp inp-sm sched-inp" id="st_${t.kind}" placeholder="HH:MM"
+                 aria-label="${t.cn} 触发时刻"
                  title="${t.interval?'起点时刻（注册若已过会自动从当前+2分钟开始重复）':'每日定时触发时刻 HH:MM'}"
                  data-input="sched-dirty"></td>
       <td id="sc_${t.kind}">—</td>
@@ -130,6 +132,7 @@ export async function openLog(kind){
   const name=(STATE&&STATE.sched_logs||{})[kind];
   if(!name){toast('未找到该任务对应的日志文件，请先点「刷新状态」后重试',true);return;}
   _modalLogErrOnly=false;
+  clearModalErr();
   openModal('任务日志 · '+name,html`<div class="infobox">正在读取…</div>`);
   let r;
   try{r=await(await fetch('/api/tasklog?name='+encodeURIComponent(name)+'&tail=300')).json();}
