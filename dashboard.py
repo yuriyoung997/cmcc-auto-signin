@@ -29,7 +29,7 @@ import threading
 import time
 import webbrowser
 from collections import deque
-from datetime import datetime, timedelta
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import urllib.request
@@ -55,7 +55,9 @@ def _data_dir() -> Path:
 MANUAL_MIN_PER_RUN = 5
 PORT = int(os.environ.get("CMCC_DASH_PORT", "8765"))
 IS_WIN = os.name == "nt"
-NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if IS_WIN else 0
+from cmcc_platform.process import NO_WINDOW, pythonw as platform_pythonw, terminate
+from cmcc_platform import current as current_scheduler
+from cmcc_platform.scheduler import WindowsScheduler, sched_start, valid_hhmm
 
 TODAY = lambda: datetime.now().strftime("%Y-%m-%d")
 
@@ -224,26 +226,7 @@ def load_json(p: Path):
 
 
 def _pythonw() -> str:
-    """无窗口的 Python 解释器（pythonw.exe），找不到返回空串。
-
-    计划任务用它 + run_hidden.py 启动 bat，桌面就不会再闪黑窗口。
-    冻结态下 sys.executable 是 exe 自己，绝不能拿它当解释器——那会让计划任务
-    每 2 分钟弹一次控制台窗口，而 bat 根本没跑。必须去找系统 Python。
-    """
-    if getattr(sys, "frozen", False):
-        import shutil
-        for name in ("pythonw", "python"):
-            exe = shutil.which(name)
-            if not exe:
-                continue
-            if name == "python":
-                cand = Path(exe).with_name("pythonw.exe")
-                if cand.exists():
-                    return str(cand)
-            return exe
-        return ""
-    cand = Path(sys.executable).with_name("pythonw.exe")
-    return str(cand) if cand.exists() else sys.executable
+    return platform_pythonw()
 
 
 def scan_accounts():
@@ -616,16 +599,9 @@ class TaskRunner:
         if proc is None:
             return False
         try:
-            if IS_WIN:
-                subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-                               capture_output=True, timeout=15, creationflags=NO_WINDOW)
-            else:
-                proc.kill()
-        except Exception:
-            try:
-                proc.kill()
-            except Exception as e:
-                _swallow("proc.kill", e)
+            terminate(proc, windows=IS_WIN)
+        except Exception as e:
+            _swallow("proc.kill", e)
         return True
 
 
@@ -897,59 +873,28 @@ def read_task_log(name: str, tail: int = 200):
 REPEAT_DAYS = 3650
 
 
-def _sched_start(t: str) -> str:
-    """重复型任务的起点：传入时刻若已过，就从现在（+2 分钟）开始。
+def _scheduler(python=None):
+    if IS_WIN:
+        return WindowsScheduler(SCHED_DEF, BASE, python or _pythonw())
+    return current_scheduler(SCHED_DEF, BASE, python or _pythonw())
 
-    StartBoundary 落在过去时，任务计划会把它推到**明天**同一时刻，
-    今天剩下的轮次就全丢了——用户当天看不到任何执行记录，还以为任务没注册。
-    """
-    try:
-        hh, mm = (int(x) for x in str(t).split(":"))
-    except Exception:
-        return t
-    now = datetime.now()
-    at = now.replace(hour=hh % 24, minute=mm % 60, second=0, microsecond=0)
-    if at <= now:
-        at = now + timedelta(minutes=2)
-    return at.strftime("%H:%M")
+
+def _sched_start(t: str) -> str:
+    return sched_start(t)
 
 
 def _sched_ps(kind: str, t: str, pyw: str, launcher: str):
-    """生成单个任务的注册脚本，返回 (任务名, PowerShell 片段)。
-
-    触发器只有两种形态：每天定时，以及「从现在起长期每 N 重复一次」。
-    注意不能用 `$tr.Repetition=` 去改重复——PS 5.1 上该属性不可写，写了等于没设。
-    """
-    name, bat, trig, note = SCHED_DEF[kind]
-    d = str(BASE)
-    if trig == "daily":
-        trg = f"$tr=New-ScheduledTaskTrigger -Daily -At '{t}';"
-    else:
-        # 重复型任务：起点 + 长期 RepetitionDuration。见 REPEAT_DAYS 的说明。
-        start = _sched_start(t)
-        iv = {"hourly": "(New-TimeSpan -Hours 1)",
-              "90m":    "(New-TimeSpan -Minutes 90)",
-              "10m":    "(New-TimeSpan -Minutes 10)"}.get(trig, "(New-TimeSpan -Minutes 2)")
-        trg = (f"$tr=New-ScheduledTaskTrigger -Once -At '{start}' "
-               f"-RepetitionInterval {iv} "
-               f"-RepetitionDuration (New-TimeSpan -Days {REPEAT_DAYS});")
-    ps = (f"$a=New-ScheduledTaskAction -Execute '{pyw}' "
-          f"-Argument '\"{launcher}\" \"{d}\\{bat}\"' -WorkingDirectory '{d}';"
-          + trg +
-          "$s=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries "
-          "-DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew;"
-          f"Register-ScheduledTask -TaskName '{name}' -Action $a -Trigger $tr -Settings $s -Force | Out-Null;"
-          f"Write-Host '{name} 已注册，" + note.format(t=t) + "'")
-    return name, ps
+    return WindowsScheduler(SCHED_DEF, BASE, pyw).register_script(kind, t, launcher, _sched_start)
 
 
 def _valid_hhmm(t: str) -> bool:
-    """校验 HH:MM 时刻：不仅格式为数字:数字，且小时 0~23、分钟 0~59。"""
-    m = re.fullmatch(r"(\d{1,2}):(\d{2})", str(t or "").strip())
-    if not m:
-        return False
-    hh, mm = int(m.group(1)), int(m.group(2))
-    return 0 <= hh <= 23 and 0 <= mm <= 59
+    return valid_hhmm(t)
+
+
+def _unix_sched_command(operation, plan=None, python=None):
+    py = python or _pythonw()
+    return [py, '-m', 'cmcc_platform.scheduler', operation, '--base', str(BASE),
+            '--python', py, '--plan', json.dumps(plan or [], ensure_ascii=False)]
 
 
 def _finish_har_import(HI, rep: list, used: int) -> dict:
@@ -1525,13 +1470,9 @@ def _act_policy_save(body, accts):
 
 
 def _act_sched_query(body, accts):
-    names = ",".join(f"'{n}'" for n in SCHED_TASKS)
-    ps = ("foreach($n in @(" + names + ")){"
-          "$t=Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue;"
-          "if($t){$i=Get-ScheduledTaskInfo -TaskName $n;"
-          "Write-Host ($n+'  状态='+$t.State+'  下次='+$i.NextRunTime+'  上次结果='+$i.LastTaskResult)}"
-          "else{Write-Host ($n+'  未注册')}}")
-    return _start("查询计划任务", ["powershell", "-NoProfile", "-Command", ps], need_py=False)
+    cmd = (WindowsScheduler.command(_scheduler().query_script()) if IS_WIN
+           else _unix_sched_command("query"))
+    return _start("查询计划任务", cmd, need_py=False)
 
 
 def _act_sched_reg(body, accts):
@@ -1547,8 +1488,13 @@ def _act_sched_reg(body, accts):
         return {"ok": False, "err": "时间格式应为 HH:MM（00:00~23:59）"}
     if kind not in SCHED_DEF:
         return {"ok": False, "err": "未知任务类型"}
-    name, ps = _sched_ps(kind, t, pyw, launcher)
-    return _start(f"注册计划任务 {name}", ["powershell", "-NoProfile", "-Command", ps], need_py=False)
+    if IS_WIN:
+        name, ps = _sched_ps(kind, t, pyw, launcher)
+        cmd = WindowsScheduler.command(ps)
+    else:
+        name = SCHED_DEF[kind][0]
+        cmd = _unix_sched_command("register", [[kind, t]], pyw)
+    return _start(f"注册计划任务 {name}", cmd, need_py=False)
 
 
 def _act_sched_apply_all(body, accts):
@@ -1571,26 +1517,29 @@ def _act_sched_apply_all(body, accts):
             return {"ok": False, "err": f"未知任务类型 {kind}"}
         if not _valid_hhmm(t):
             return {"ok": False, "err": f"{kind} 的时刻格式应为 HH:MM（00:00~23:59）"}
-        name, ps = _sched_ps(kind, t, pyw, launcher)
-        parts.append(ps)
+        if IS_WIN:
+            name, ps = _sched_ps(kind, t, pyw, launcher)
+            parts.append(ps)
+        else:
+            name = SCHED_DEF[kind][0]
+            parts.append([kind, t])
         names.append(f"{SCHED_CN.get(kind, name)} {t}")
     with _SCHED_LOCK:
         _SCHED_CACHE["at"] = 0.0
-    r = _start("一键配置全部计划任务",
-               ["powershell", "-NoProfile", "-Command", "\n".join(parts)], need_py=False)
+    cmd = (WindowsScheduler.command("\n".join(parts)) if IS_WIN
+           else _unix_sched_command("register", parts, pyw))
+    r = _start("一键配置全部计划任务", cmd, need_py=False)
     if r.get("ok"):
         r["msg"] = f"正在配置 {len(parts)} 个任务：{'、'.join(names)}"
     return r
 
 
 def _act_sched_unreg_all(body, accts):
-    names = ",".join(f"'{v[0]}'" for v in SCHED_DEF.values())
-    ps = (f"foreach($n in @({names})){{"
-          "Unregister-ScheduledTask -TaskName $n -Confirm:$false -ErrorAction SilentlyContinue};"
-          "Write-Host '全部计划任务已注销'")
+    cmd = (WindowsScheduler.command(_scheduler().unregister_all_script()) if IS_WIN
+           else _unix_sched_command("unregister_all"))
     with _SCHED_LOCK:
         _SCHED_CACHE["at"] = 0.0
-    return _start("注销全部计划任务", ["powershell", "-NoProfile", "-Command", ps], need_py=False)
+    return _start("注销全部计划任务", cmd, need_py=False)
 
 
 def _act_sched_refresh(body, accts):
@@ -1605,8 +1554,10 @@ def _act_sched_unreg(body, accts):
     name = body.get("name", "")
     if name not in SCHED_TASKS:
         return {"ok": False, "err": "非法任务名"}
-    ps = f"Unregister-ScheduledTask -TaskName '{name}' -Confirm:$false; Write-Host '{name} 已注销'"
-    return _start(f"注销计划任务 {name}", ["powershell", "-NoProfile", "-Command", ps], need_py=False)
+    kind = next(k for k, v in SCHED_DEF.items() if v[0] == name)
+    cmd = (WindowsScheduler.command(_scheduler().unregister_script(kind)) if IS_WIN
+           else _unix_sched_command("unregister", [kind]))
+    return _start(f"注销计划任务 {name}", cmd, need_py=False)
 
 
 def _act_stop(body, accts):
@@ -1936,28 +1887,21 @@ def _sched_read_sync() -> list:
     读取失败（被策略拦 / 超时）时返回上一次的结果，不抛给页面。
     """
     now = time.time()
-    names = ",".join(f"'{n}'" for n in SCHED_TASKS)
-    ps = ("$o=@();foreach($n in @(" + names + ")){"
-          "$t=Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue;"
-          "if($t){$i=Get-ScheduledTaskInfo -TaskName $n;"
-          "$nx='';if($i.NextRunTime){$nx=$i.NextRunTime.ToString('MM-dd HH:mm')};"
-          "$ls='';if($i.LastRunTime){$ls=$i.LastRunTime.ToString('MM-dd HH:mm')};"
-          "$o+=[PSCustomObject]@{name=$n;state=[string]$t.State;"
-          "at=[string]$t.Triggers[0].StartBoundary;"
-          "next=$nx;last=$ls;"
-          "code=[int]$i.LastTaskResult}}};"
-          "ConvertTo-Json @($o) -Compress")
     data = None
     try:
-        p = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
-                           capture_output=True, timeout=12, creationflags=NO_WINDOW)
-        raw = (p.stdout or b"").decode("utf-8", errors="replace").strip()
-        if raw:
-            data = json.loads(raw)
-            if isinstance(data, dict):
-                data = [data]
-            if not isinstance(data, list):
-                data = None
+        if IS_WIN:
+            ps = _scheduler().state_script()
+            p = subprocess.run(WindowsScheduler.command(ps, False),
+                               capture_output=True, timeout=12, creationflags=NO_WINDOW)
+            raw = (p.stdout or b"").decode("utf-8", errors="replace").strip()
+            if raw:
+                data = json.loads(raw)
+                if isinstance(data, dict):
+                    data = [data]
+                if not isinstance(data, list):
+                    data = None
+        else:
+            data = _scheduler().query()
     except Exception:
         data = None
     if data is None:
@@ -1980,7 +1924,7 @@ def _sched_read_sync() -> list:
             "log": SCHED_LOG.get(kind, ""),
             "state": d.get("state") or "",
             # StartBoundary 形如 2026-11-20T06:03:00+08:00，取 HH:MM 回填输入框
-            "time": at[11:16] if len(at) >= 16 and at[10] == "T" else "",
+            "time": at[11:16] if len(at) >= 16 and at[10] == "T" else (at if _valid_hhmm(at) else ""),
             "next": str(d.get("next") or ""),
             "last": last,
             "code": code,
