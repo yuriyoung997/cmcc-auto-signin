@@ -137,6 +137,7 @@ class DoTasksTest(unittest.TestCase):
         self.assertFalse(rep["expired"])
 
 
+@mock.patch.dict(__import__("os").environ, {"CMCC_ENABLE_WIP": "*"})
 class LuckTaskRefreshTest(unittest.TestCase):
     def test_cli_opt_in_and_reports_no_chance_increase(self):
         task = {"taskName": "请好友帮忙", "taskType": 3, "id": "a"}

@@ -785,6 +785,7 @@ class RunAllIntegrationTest(unittest.TestCase):
         run.assert_called_once()
 
 
+@mock.patch.dict(__import__("os").environ, {"CMCC_ENABLE_WIP": "*"})
 class MainAndRunAllTest(unittest.TestCase):
     def _main(self, argv, cfg=None, run_side=None):
         buf = io.StringIO()
