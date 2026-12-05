@@ -1096,11 +1096,10 @@ def _act_run_all(body, accts):
         return {"ok": False, "err": "该功能开发中，请通过 CMCC_ENABLE_WIP 启用"}
     if plat in ("satisfaction", "zhangzhou"):
         return {"ok": False, "err": "该功能尚未接入平台批量运行入口"}
-    skip_luck = plat == "all" and body.get("luck") and not features.is_enabled("luck")
     cmd = py("run_all.py", "--platform", plat)
     if body.get("dry"):
         cmd.append("--dry-run")
-    luck = plat == "all" and bool(body.get("luck")) and not skip_luck
+    luck = plat == "all" and bool(body.get("luck"))
     # 消消乐跟大转盘不互斥：run_all 里两者本就是独立判断（770-774），
     # 寻宝还会按本轮真做过的事同时上报「参与转盘」「参与消消乐」两个加骰任务。
     xxl = plat == "all" and bool(body.get("xxl"))
@@ -1148,8 +1147,6 @@ def _act_run_all(body, accts):
                               "，含AI豆苗" if doumi else "",
                               "，含秒杀" if body.get("seckill") else "")
     result = _start(label, cmd)
-    if skip_luck and result.get("ok"):
-        result["msg"] = "优惠专区抽奖开发中，已跳过；可通过 CMCC_ENABLE_WIP=luck 启用"
     return result
 
 
@@ -1218,9 +1215,6 @@ def _act_bass_probe(body, accts):
 
 
 def _act_luck_run(body, accts):
-    import features
-    if not features.is_enabled("luck"):
-        return {"ok": False, "err": "优惠专区抽奖开发中，请通过 CMCC_ENABLE_WIP=luck 启用"}
     cmd = py("cmcc_luck.py")
     if body.get("har"):
         hf = safe_project_path(body["har"])
