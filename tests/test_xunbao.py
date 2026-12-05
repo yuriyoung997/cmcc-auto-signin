@@ -317,6 +317,7 @@ class TestActivityEnded(unittest.TestCase):
                 rs.assert_not_called()
 
 
+@mock.patch.dict(__import__("os").environ, {"CMCC_ENABLE_WIP": "*"})
 class TestRunAllXunbaoAccountTasks(unittest.TestCase):
     def test_main_passes_activity_flags_only_for_the_matching_account(self):
         with tempfile.TemporaryDirectory() as tmp:

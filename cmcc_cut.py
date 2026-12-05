@@ -512,6 +512,9 @@ def coupon_readonly(account) -> dict:
 # ---------------------------------------------------------------- 入口
 
 def main() -> int:
+    from features import blocked
+    if blocked("cut"):
+        return 0
     ap = argparse.ArgumentParser(description="福建移动砍价/助力（wap.fj.10086.cn）")
     ap.add_argument("--config", default="config.json", help="账号配置文件")
     ap.add_argument("--bearer", default="", help="Bearer token（也可放配置/环境变量）")

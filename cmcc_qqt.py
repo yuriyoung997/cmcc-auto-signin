@@ -402,6 +402,9 @@ def _pick(cfg: dict, args, har: dict, env_name: str, key: str,
 
 
 def main() -> int:
+    from features import blocked
+    if blocked("qqt"):
+        return 0
     ap = argparse.ArgumentParser(description="全球通签到/补签（qqt.cmicrwx.cn）")
     ap.add_argument("--config", default="config.json", help="配置文件（复用 configs/*.json）")
     ap.add_argument("--token", default=None, help="access_token（也可用环境变量/配置）")
