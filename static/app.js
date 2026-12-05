@@ -73,7 +73,7 @@ const SLICES=[
   {key:'dash_todo',page:'dash',
     deps:S=>[S.raw_accounts,S.seckill_sessions,S.daily,S.accounts,S.sched,S.sched_cn],fn:renderTodo},
   {key:'dash_kpi',page:'dash',
-    deps:S=>[S.stats,S.raw_accounts,S.awards,S.accounts],fn:renderKpiAndCards},
+    deps:S=>[S.stats,S.raw_accounts,S.awards,S.accounts,S.wip_features],fn:renderKpiAndCards},
   {key:'dash_aw',page:'dash',deps:S=>S.awards,fn:renderAwSection},
   {key:'dash_eff',page:'dash',deps:S=>S.eff,fn:renderEff},
   {key:'token_accts',page:'token',deps:S=>[S.raw_accounts,S.stats],fn:renderAccounts},

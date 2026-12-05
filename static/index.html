@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>签到控制台</title>
 <script>try{var _t=localStorage.getItem('cmcc_theme');if(_t==='light'||_t==='dark')document.documentElement.dataset.theme=_t;var _z=Number(localStorage.getItem('cmcc_zoom'));if(_z>=0.8&&_z<=1.6){document.documentElement.style.fontSize=(16*_z)+'px';document.documentElement.style.setProperty('--ui-scale',String(_z));}}catch(_){}</script>
 <link rel="stylesheet" href="/static/app.css">
@@ -14,7 +14,7 @@
     <div class="brand">
       <div class="brand-row">
         <div class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24"><path d="M13 2 4 14h6l-1 8 9-12h-6l1-8z"/></svg>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h6l-1 8 9-12h-6l1-8z"/></svg>
         </div>
         <div>
           <b>签到控制台</b>
@@ -24,16 +24,16 @@
     </div>
     <nav aria-label="主导航">
       <div class="nav-group">概览</div>
-      <button data-p="dash" class="on" aria-current="page" data-act="nav"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>总览<span class="nav-badge" id="nb-dash"></span></button>
-      <button data-p="token" data-act="nav"><svg viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3 19 4m-3.5 0H19v3.5"/></svg>凭证与账号<span class="nav-badge" id="nb-token"></span></button>
+      <button data-p="dash" class="on" aria-current="page" data-act="nav"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>总览<span class="nav-badge" id="nb-dash"></span></button>
+      <button data-p="token" data-act="nav"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3 19 4m-3.5 0H19v3.5"/></svg>凭证与账号<span class="nav-badge" id="nb-token"></span></button>
       <div class="nav-group">活动与工具</div>
-      <button data-p="bass" data-act="nav"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h6l-1 8 9-12h-6l1-8z"/></svg>福建活动<span class="nav-badge" id="nb-bass"></span></button>
-      <button data-p="seckill" data-act="nav"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 3v3M21 12h-3"/></svg>秒杀抢券<span class="nav-badge" id="nb-seckill"></span></button>
-      <button data-p="games" data-act="nav"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m9 12 2 2 4-4"/></svg>拓展活动<span class="nav-badge" id="nb-games"></span></button>
+      <button data-p="bass" data-act="nav"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h6l-1 8 9-12h-6l1-8z"/></svg>福建活动<span class="nav-badge" id="nb-bass"></span></button>
+      <button data-p="seckill" data-act="nav"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 3v3M21 12h-3"/></svg>秒杀抢券<span class="nav-badge" id="nb-seckill"></span></button>
+      <button data-p="games" data-act="nav"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m9 12 2 2 4-4"/></svg>拓展活动<span class="nav-badge" id="nb-games"></span></button>
       <div class="nav-group">运维与配置</div>
-      <button data-p="sched" data-act="nav"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>定时任务<span class="nav-badge" id="nb-sched"></span></button>
-      <button data-p="logs" data-act="nav"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3m5 0h5"/></svg>日志<span class="nav-badge" id="nb-logs"></span></button>
-      <button data-p="settings" data-act="nav"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>设置<span class="nav-badge" id="nb-settings"></span></button>
+      <button data-p="sched" data-act="nav"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>定时任务<span class="nav-badge" id="nb-sched"></span></button>
+      <button data-p="logs" data-act="nav"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3m5 0h5"/></svg>日志<span class="nav-badge" id="nb-logs"></span></button>
+      <button data-p="settings" data-act="nav"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>设置<span class="nav-badge" id="nb-settings"></span></button>
     </nav>
     <div class="side-foot">
       <span id="hsub">加载中…</span>
@@ -104,6 +104,7 @@
             <button type="button" class="btn sm ml-auto" id="awMoreBtn" data-nobusy data-act="toggle-aw-all">展开全部</button>
           </div>
           <div class="tablewrap" tabindex="0" role="region" aria-label="到账台账"><table class="runtab" id="awTab"></table></div>
+          <div class="scrollhint">← 表格可左右滑动，查看到手时间、来源与折合流量 →</div>
           <details class="guide mt-10">
             <summary>口径说明（哪些算到手、为什么不提供兑换链接）</summary>
             只记<b>到手就能直接用</b>的：流量包按 1GB=1024MB 折算。要充值才生效的券（充值 9.9 折、满 30 减 5）、
@@ -116,6 +117,7 @@
           <h3>运行记录 <span class="hint" id="effHint"></span></h3>
           <div class="strip" id="effbar"></div>
           <div class="tablewrap" tabindex="0" role="region" aria-label="运行记录"><table class="runtab" id="runtab"></table></div>
+          <div class="scrollhint">← 表格可左右滑动，查看时间、任务、耗时与结果 →</div>
         </div>
         <div class="panel" id="wipPanel">
           <h3>开发中的功能 <span class="hint">脚本已写但接口还没跑通，跑通后这里直接放开</span></h3>
@@ -503,9 +505,12 @@
   <div class="box">
     <div class="bh"><span id="mTitle">详情</span>
       <button type="button" class="btn sm x" data-nobusy data-act="close-modal">关闭</button></div>
-    <!-- 弹层内错误槽：校验失败时错误条不再被遮罩挡在 #errBox 后面 -->
-    <div class="errbar" id="mErr" role="alert"></div>
-    <div class="bb" id="mBody"></div>
+    <!-- 弹层内错误槽：位于 .bb 顶部，校验失败时错误条不再被遮罩挡在 #errBox 后面。
+         它必须和 #mBody 分开，否则 openModal 的 setHtml('mBody') 会把它一起清掉 -->
+    <div class="bb">
+      <div class="errbar" id="mErr" role="alert"></div>
+      <div id="mBody"></div>
+    </div>
   </div>
 </div>
 

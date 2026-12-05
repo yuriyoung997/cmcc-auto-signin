@@ -354,6 +354,15 @@ details.guide ol,details.guide ul{margin:var(--sp-2) 0 var(--sp-1) 1.25rem}
 .badge.warn{background:var(--warn-soft);color:var(--warn)}
 .badge.na{background:var(--badge-na-bg);color:var(--sub)}
 .badge.signed{background:var(--acc-soft);color:var(--acc)}
+/* 开发中：复用警告语义色，nowrap + 不压缩避免「开发 / 中」折行 */
+.badge.wip{
+  background:var(--warn-soft);color:var(--warn);
+  border:1px solid var(--warn-bd);
+  white-space:nowrap;flex-shrink:0;
+}
+/* 开发中面板里的按钮一律走 DESIGN P2-7 禁用态：弱化文字 + 细边框 + opacity:.6（不用 .42，浅色下对比度会跌到 2.61:1） */
+#wipPanel .btn[disabled]{opacity:.6;color:var(--sub);border-color:var(--line);cursor:not-allowed}
+#wipPanel .btn[disabled]:hover{color:var(--sub);border-color:var(--line);background:var(--card2)}
 /* 全球通：扁平金色徽章（去掉三段金属渐变与双层阴影），nowrap 杜绝「全球 / 通」折行 */
 .badge.go{
   background:var(--go-bg);color:var(--go-txt);font-weight:var(--fw-bold);
