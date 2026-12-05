@@ -212,7 +212,7 @@ jobs:
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
         with:
-          name: windows-x64
+          name: build-windows-x64
           path: cmcc-auto-signin-*-win64.zip
           if-no-files-found: error
 
@@ -251,7 +251,7 @@ jobs:
       - name: Upload macOS artifact
         uses: actions/upload-artifact@v4
         with:
-          name: macos-${{ matrix.arch }}
+          name: build-macos-${{ matrix.arch }}
           path: |
             dist/macos/cmcc-auto-signin-macos-${{ matrix.arch }}.dmg
             dist/macos/cmcc-auto-signin-macos-${{ matrix.arch }}.dmg.sha256
@@ -290,7 +290,7 @@ jobs:
       - name: Upload Linux artifact
         uses: actions/upload-artifact@v4
         with:
-          name: linux-${{ matrix.arch }}
+          name: build-linux-${{ matrix.arch }}
           path: dist/linux/cmcc-console-linux-${{ matrix.arch }}.tar.gz
           if-no-files-found: error
 
@@ -341,6 +341,7 @@ jobs:
       - name: Download all build artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: build-*
           path: dist
           merge-multiple: true
 
