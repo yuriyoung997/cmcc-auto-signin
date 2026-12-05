@@ -26,11 +26,12 @@
 |---|---|
 | `git push origin v1.5.5` | 构建全部平台产物，上传 artifact；**不创建 Release** |
 | Actions → release → Run workflow，填 `tag` | 同上；`tag` 必须是已存在的 tag 或当前 ref 名 |
+| 同上，填 `ref`（如 `main`，不勾选发布） | 发版前在指定分支/提交试跑全平台构建，不创建 Release、不推送镜像 |
 | 同上，勾选 `publish` | 构建 + 汇总 + **等待 `release` environment 人工审批** → 发布 Release |
 | 同上，勾选 `push_docker` | Docker 多架构镜像推送，同样等待 `release` 审批 |
 
-`workflow_dispatch` 不填 `tag` 且当前 ref 不是 `vX.Y.Z` 时，`meta` 作业直接失败，
-不会产生半成品发布。
+`workflow_dispatch` 不填 `tag` 且未填 `ref`、且当前 ref 不是 `vX.Y.Z` 时，`meta` 作业直接失败，
+不会产生半成品发布；填了 `ref` 时若同时勾选 `publish` 或 `push_docker` 也会直接拒绝。
 
 ## 3. 作业与产物
 
@@ -93,7 +94,7 @@
 ```bash
 python tools/check_version.py --tag v1.5.4   # 版本一致性
 python -m pytest -q tests/test_release_workflows.py
-python -m pytest -q                          # 全量（已知 tests/test_coc.py 2 个日期用例失败）
+python -m pytest -q                          # 全量单测
 ```
 
 `tests/test_release_workflows.py` 会解析 workflow YAML，检查：

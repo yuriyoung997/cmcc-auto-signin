@@ -113,6 +113,8 @@ cp -a "$APP/." "$STAGE/"
 # 任务脚本按磁盘优先加载（disk_imports）。打包版按钮执行脚本也走
 # `cmcc-console --run-script xxx.py`，所以这些 .py 必须和二进制放在一起。
 cp "$ROOT"/*.py "$STAGE/"
+mkdir -p "$STAGE/cmcc_platform"
+cp "$ROOT"/cmcc_platform/*.py "$STAGE/cmcc_platform/"
 cp "$ROOT/config.example.json" "$ROOT/config_fj.example.json" "$STAGE/"
 cp "$ROOT/app.ico" "$ROOT/LICENSE" "$STAGE/"
 cp "$ROOT/packaging/linux/README.md" "$STAGE/README-LINUX.md"

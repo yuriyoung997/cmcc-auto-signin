@@ -21,6 +21,10 @@ on:
         description: "发布标签（vX.Y.Z）；留空则使用当前 ref 名"
         required: false
         default: ""
+      ref:
+        description: "可选：试跑构建的分支/提交（如 main）；仅允许 publish=false 且 push_docker=false"
+        required: false
+        default: ""
       publish:
         description: "人工确认后发布 GitHub Release（需要 environment: release 审批）"
         type: boolean
@@ -49,11 +53,12 @@ jobs:
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
+      ref: ${{ steps.meta.outputs.ref }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ inputs.ref || inputs.tag || github.ref }}
 
       - name: Setup Python
         uses: actions/setup-python@v6
@@ -64,16 +69,32 @@ jobs:
         id: meta
         env:
           INPUT_TAG: ${{ inputs.tag }}
+          INPUT_REF: ${{ inputs.ref }}
+          INPUT_PUBLISH: ${{ inputs.publish }}
+          INPUT_PUSH_DOCKER: ${{ inputs.push_docker }}
           REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           tag="$INPUT_TAG"
-          if [ -z "$tag" ]; then
-            tag="$REF_NAME"
+          if [ -n "$INPUT_REF" ]; then
+            if [ "$INPUT_PUBLISH" = "true" ] || [ "$INPUT_PUSH_DOCKER" = "true" ]; then
+              echo "::error::试跑参数 ref 仅用于默认构建校验，不能与 publish 或 push_docker 同用"
+              exit 1
+            fi
+            checkout_ref="$(git rev-parse HEAD)"
+            if [ -z "$tag" ]; then
+              ver="$(python -c "import pathlib, sys; sys.path.insert(0, 'tools'); import check_version; print(check_version.read_runtime_version(pathlib.Path('.')))")"
+              tag="v$ver"
+            fi
+          else
+            if [ -z "$tag" ]; then
+              tag="$REF_NAME"
+            fi
+            checkout_ref="$tag"
           fi
           case "$tag" in
             v[0-9]*.[0-9]*.[0-9]*) ;;
-            *) echo "::error::tag 必须是 vX.Y.Z（当前：'$tag'）；workflow_dispatch 请填写 tag"; exit 1 ;;
+            *) echo "::error::tag 必须是 vX.Y.Z（当前：'$tag'）；workflow_dispatch 请填写 tag 或试跑参数 ref"; exit 1 ;;
           esac
 
           out="$(python tools/check_version.py --tag "$tag")"
@@ -84,7 +105,8 @@ jobs:
 
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "版本：$tag（$version）"
+          echo "ref=$checkout_ref" >> "$GITHUB_OUTPUT"
+          echo "版本：$tag（$version），检出：$checkout_ref"
 
   build-windows:
     name: Windows x64
@@ -98,7 +120,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
         with:
-          ref: ${{ needs.meta.outputs.tag }}
+          ref: ${{ needs.meta.outputs.ref }}
 
       - name: Setup Python
         uses: actions/setup-python@v6
@@ -133,15 +155,24 @@ jobs:
 
           # 2. 运行时白名单脚本（绝对排除 configs/、gui_data/、logs/、tests/ 等）
           $pyAllow = @(
-            "app_desktop.py", "common.py", "dashboard.py", "disk_imports.py",
-            "har_import.py", "mail_watch.py", "probe_fj.py",
-            "pull_token_phone.py", "run_all.py", "run_hidden.py"
+            "app_desktop.py", "coc_crypto.py", "common.py", "dashboard.py",
+            "disk_imports.py", "features.py", "har_import.py", "headless.py",
+            "mail_watch.py", "probe_fj.py", "pull_token_phone.py",
+            "qqt_endpoints.py", "qqt_login.py", "run_all.py", "run_hidden.py",
+            "webauth.py"
           )
           foreach ($f in $pyAllow) {
             if (Test-Path $f) { Copy-Item $f -Destination $pkgDir }
           }
           Get-ChildItem -Path . -Filter "cmcc_*.py" -File | ForEach-Object {
             Copy-Item $_.FullName -Destination $pkgDir
+          }
+          if (Test-Path "cmcc_platform") {
+            $platDest = Join-Path $pkgDir "cmcc_platform"
+            New-Item -ItemType Directory -Path $platDest -Force | Out-Null
+            Get-ChildItem -Path "cmcc_platform" -Filter "*.py" -File | ForEach-Object {
+              Copy-Item $_.FullName -Destination $platDest
+            }
           }
 
           # 3. 辅助脚本、批处理、配置模板与说明文档
@@ -203,7 +234,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
         with:
-          ref: ${{ needs.meta.outputs.tag }}
+          ref: ${{ needs.meta.outputs.ref }}
 
       - name: Setup Python
         uses: actions/setup-python@v6
@@ -243,7 +274,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
         with:
-          ref: ${{ needs.meta.outputs.tag }}
+          ref: ${{ needs.meta.outputs.ref }}
 
       - name: Setup Python
         uses: actions/setup-python@v6
@@ -272,7 +303,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
         with:
-          ref: ${{ needs.meta.outputs.tag }}
+          ref: ${{ needs.meta.outputs.ref }}
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -300,7 +331,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
         with:
-          ref: ${{ needs.meta.outputs.tag }}
+          ref: ${{ needs.meta.outputs.ref }}
 
       - name: Setup Python
         uses: actions/setup-python@v6
@@ -430,7 +461,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
         with:
-          ref: ${{ needs.meta.outputs.tag }}
+          ref: ${{ needs.meta.outputs.ref }}
 
       - name: Compute image name
         id: image
