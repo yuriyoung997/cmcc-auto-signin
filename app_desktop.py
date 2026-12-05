@@ -33,7 +33,8 @@ def _state_dir():
     这样 dashboard 的 stats/runs 与任务脚本写的 gui_data 是同一份。
     """
     if sys.platform == "darwin" and getattr(sys, "frozen", False):
-        return Path.home() / "Library" / "Application Support" / APP_DATA_NAME / "gui_data"
+        from cmcc_platform.paths import data_dir
+        return data_dir() / "gui_data"
     return _base_dir() / "gui_data"
 
 

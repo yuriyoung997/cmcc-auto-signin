@@ -64,3 +64,44 @@ def test_platform_enable_reaches_runner(monkeypatch):
     monkeypatch.setattr(run_all, "run_one", runner)
     run_all.run_platform("qqt", [Path("test.json")], True, [])
     runner.assert_called_once()
+
+
+@pytest.mark.parametrize('feature', ['coclucky', 'cut', 'fjclock', 'coc', 'qqt', 'satisfaction', 'zhangzhou'])
+def test_dashboard_wip_platform_is_gated(monkeypatch, feature):
+    import dashboard
+    monkeypatch.delenv('CMCC_ENABLE_WIP', raising=False)
+    monkeypatch.setattr(dashboard, '_start', mock.Mock(return_value={'ok': True}))
+    result = dashboard._act_run_all({'platform': feature}, [])
+    assert not result['ok'] and '开发中' in result['err']
+    dashboard._start.assert_not_called()
+    monkeypatch.setenv('CMCC_ENABLE_WIP', 'flipcard' if feature == 'zhangzhou' else feature)
+    result = dashboard._act_run_all({'platform': feature}, [])
+    if feature in ('satisfaction', 'zhangzhou'):
+        assert not result['ok'] and '尚未接入' in result['err']
+    else:
+        assert result['ok']
+
+
+def test_dashboard_luck_is_gated_but_stable_all_runs(monkeypatch):
+    import dashboard
+    monkeypatch.delenv('CMCC_ENABLE_WIP', raising=False)
+    monkeypatch.setattr(dashboard, '_start', mock.Mock(return_value={'ok': True}))
+    assert not dashboard._act_luck_run({}, [])['ok']
+    result = dashboard._act_run_all({'platform': 'all', 'luck': True}, [])
+    assert result['ok'] and '已跳过' in result['msg']
+    assert '--luck' not in dashboard._start.call_args.args[1]
+    assert dashboard._act_run_all({'platform': 'all', 'xunbao': False}, [])['ok']
+    monkeypatch.setenv('CMCC_ENABLE_WIP', 'luck')
+    assert dashboard._act_luck_run({}, [])['ok']
+
+
+def test_dashboard_state_wip_ids_and_enable(monkeypatch):
+    import dashboard
+    monkeypatch.setenv('CMCC_ENABLE_WIP', 'cut,flipcard')
+    monkeypatch.setattr(dashboard, 'scan_accounts', lambda: [])
+    monkeypatch.setattr(dashboard, '_sched_state', lambda: [])
+    state = dashboard.build_state()
+    features_by_id = {item['id']: item for item in state['wip_features']}
+    assert set(features_by_id) == {'coclucky', 'cut', 'fjclock', 'coc', 'qqt', 'satisfaction', 'zhangzhou'}
+    assert features_by_id['cut']['enabled'] and features_by_id['zhangzhou']['enabled']
+    assert not features_by_id['coc']['enabled']

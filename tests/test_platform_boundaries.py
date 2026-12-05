@@ -316,6 +316,7 @@ def test_launchd_register_mocks_launchctl(tmp_path, monkeypatch):
     """launchd 注册只写临时 plist，launchctl 调用全部 mock。"""
     base = tmp_path / "中国移动 数据"
     agents = tmp_path / "LaunchAgents"
+    monkeypatch.setattr("cmcc_platform.scheduler.data_dir", lambda: base)
     scheduler = LaunchdScheduler(DEFS, base, "/usr/bin/python3")
     monkeypatch.setattr(
         LaunchdScheduler, "directory", property(lambda self: agents)
@@ -337,6 +338,7 @@ def test_systemd_register_mocks_systemctl(tmp_path, monkeypatch):
     """systemd 注册只写临时 unit，systemctl 调用全部 mock。"""
     base = tmp_path / "中国移动 数据"
     units = tmp_path / "units"
+    monkeypatch.setattr("cmcc_platform.scheduler.data_dir", lambda: base)
     scheduler = SystemdScheduler(DEFS, base, "/usr/bin/python3")
     monkeypatch.setattr(SystemdScheduler, "directory", property(lambda self: units))
     with mock.patch("cmcc_platform.scheduler.subprocess.run") as run:
@@ -347,7 +349,7 @@ def test_systemd_register_mocks_systemctl(tmp_path, monkeypatch):
     assert "mail_watch.py" in service
     # 非 daily 任务的起始时刻由 sched_start() 按当前时间算，故只校验条数。
     assert timer.count("OnCalendar=") == 144
-    assert "Persistent=true" in timer
+    assert "Persistent=false" in timer
     assert (base / "logs").is_dir()
     assert run.call_args_list
     assert all(call.args[0][0] == "systemctl" for call in run.call_args_list)
@@ -378,11 +380,11 @@ def test_unix_query_mocks_system_commands(tmp_path, monkeypatch):
     scheduler = SystemdScheduler(DEFS, tmp_path, "python3")
     monkeypatch.setattr(SystemdScheduler, "directory", property(lambda self: units))
     (units / "cmcc.morning.timer").write_text("timer", encoding="utf-8")
-    proc = mock.Mock(returncode=0)
+    proc = mock.Mock(returncode=0, stdout="")
     with mock.patch("cmcc_platform.scheduler.subprocess.run", return_value=proc):
         result = scheduler.query()
     assert result == [
-        {"state": "Ready", "at": "", "next": "", "last": "", "code": None,
+        {"state": "Ready", "at": "", "next": None, "last": None, "code": None,
          "name": "MobileMorning"}
     ]
 
