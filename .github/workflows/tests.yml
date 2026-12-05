@@ -39,7 +39,8 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Install dependencies
-        run: python -m pip install -r requirements.txt
+        # PyYAML 只供 tests/test_release_workflows.py 解析 release.yml，运行时不需要。
+        run: python -m pip install -r requirements.txt pyyaml
 
       # pywebview 原生窗口依赖 GUI 栈（Linux 需 WebKitGTK + DISPLAY），headless Linux
       # runner 两者都没有，安装或 import webview 都可能失败。requirements.txt 已把它
