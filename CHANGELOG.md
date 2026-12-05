@@ -2,6 +2,17 @@
 
 按版本倒序记录。版本号与 git tag 一致；控制台左下角显示当前版本，点它可检查更新。
 
+## 未发布（Unreleased）
+
+- 平台适配层：新增 `cmcc_platform/`，把计划任务、解释器/进程、数据目录从业务脚本中拆出。Windows 继续使用任务计划与原有批处理，行为不变；macOS 走 launchd，Linux 走用户级 systemd，Docker 使用进程内调度循环。业务脚本不再直接调用 PowerShell、`schtasks`、`taskkill` 或 `pythonw`。
+- 数据目录：统一由 `CMCC_DATA_DIR` 覆盖。Windows 仍沿用程序目录；macOS 打包版落到 `~/Library/Application Support/中国移动自动签到`；Linux 按 XDG 规则；Docker 固定 `/data`。旧版 `gui_data/`、`configs/` 原地兼容，不自动迁移。
+- 控制台安全：默认仍只监听 `127.0.0.1`。绑定非回环地址时必须提供 token（`CMCC_DASH_TOKEN` 或 `CMCC_DASH_TOKEN_FILE`），否则拒绝启动；每个请求校验 Bearer，并检查显式配置的 Host/Origin 白名单。远程部署需由反向代理自行增加访问认证（Basic Auth / mTLS / VPN / IP 白名单），仅 HTTPS 不构成访问控制。
+- 前端：落地设计 token、深浅主题与 4 档响应式布局；控制台补语义化标签、键盘可达与对比度等可访问性改进；未跑通的功能统一标「开发中」并锁定入口，需用 `CMCC_ENABLE_WIP` 显式开启。
+- Docker：新增多架构 Dockerfile（linux/amd64、linux/arm64）与 compose（`dashboard` 无头控制台 + `scheduler` 内置调度），非 root 运行、带健康检查、`/data` 持久化，端口只发布到宿主机回环。**未真机验证**（未在真实 NAS / arm64 设备上运行）。
+- macOS：新增 `.app` / DMG 打包脚本、ad-hoc 签名与 launchd 适配。**未真机验证**（无 Mac 实机，仅 CI 构建期检查）。
+- Linux：新增 `headless.py` 无头入口、PyInstaller onedir 打包、systemd 与 desktop 示例。**未真机验证**（仅静态检查与 Windows 上的纯 Python 单测）。
+- CI：单测矩阵扩展为 5 个 runner（Windows、Linux x64、Linux arm64、macOS arm64、macOS x86_64）× Python 3.9/3.12；桌面入口导入自检跳过无头 Linux。发布流水线仍只产出 Windows x64，多平台产物与统一校验和尚未接入。
+
 ## v1.5.4 (2026-12-03)
 
 - 凭证失效提醒改为按账号去重：每个账号的每种凭证失效只通知一次，不再因为别的账号刚提醒过而被压住 12 小时；凭证恢复后再次失效会重新通知；投递失败下次可重试。同一轮多个新失效账号仍合并成一条消息。

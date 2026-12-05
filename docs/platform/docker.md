@@ -174,3 +174,5 @@ python -m cmcc_platform.docker_runner --once      # 只跑一轮到期检查
 - [ ] 长时间运行（>7 天）的内存与子进程回收
 
 上线前请在目标设备上逐项验证，并把结果补充到本文档。
+
+> 平台矩阵、验证状态与安装指引见 [README_PLATFORMS.md](../README_PLATFORMS.md)。
