@@ -66,7 +66,8 @@ export function renderAccounts(){
         <td><code>${a.file}</code></td><td>${tok}</td><td>${notify}</td>
         <td class="col-act"><button type="button" class="btn sm" data-nobusy data-act="edit-account" data-file="${a.file}">编辑</button>
           <button type="button" class="btn sm danger" data-nobusy data-act="delete-account" data-file="${a.file}">删除</button></td></tr>`;
-    })}</tbody></table></div>`);
+    })}</tbody></table></div>
+    <div class="scrollhint">← 表格可左右滑动，查看平台、凭证与操作 →</div>`);
 }
 
 // 删除账号：二次确认，删完刷新状态（历史到账台账保留，见后端 account_delete）
@@ -384,7 +385,8 @@ export function renderFlowbank(){
       <div class="muted">已完成 ${done}/${ids.length}${todo.length?html` · 可得 <b>+${mbTxt}</b>`:''}</div>
       <details class="act-details"><summary>任务明细（${ids.length} 项）</summary>
         <div class="tablewrap" tabindex="0" role="region" aria-label="流量银行任务明细"><table class="fbtab"><caption class="sr-only">流量银行任务明细：任务、周期、奖励、状态、上次完成与下次可做时间</caption><thead><tr><th scope="col">任务</th><th scope="col" class="col-state">周期</th><th scope="col" class="col-num">奖励</th><th scope="col" class="col-state">状态</th><th scope="col" class="col-ts">上次完成</th><th scope="col" class="col-time">下次可做</th></tr></thead>
-        <tbody>${rows}</tbody></table></div></details></article>`;
+        <tbody>${rows}</tbody></table></div>
+        <div class="scrollhint">← 表格可左右滑动，查看周期、奖励与下次可做时间 →</div></details></article>`;
   })}</div>`);
 }
 

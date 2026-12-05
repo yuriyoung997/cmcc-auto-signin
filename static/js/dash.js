@@ -5,9 +5,9 @@ import {
 } from './core.js';
 
 // ---------------- 开发中（WIP）功能清单 ----------------
-// 兜底口径：后端 state.wip_features（[{id,name}]）接入后自动改用后端数据，
-// 届时把 WIP_IDS / WIP_NAMES 删掉即可，其余渲染与禁用逻辑都不用改。
-// id 尽量对齐 run_all.py 的 --platform 取值，后端定稿后以 state.wip_features 为准。
+// 兜底口径：后端 state.wip_features（[{id,name,scripts,platforms,enabled}]）已接入，
+// 有后端数据就以后端为准；WIP_IDS / WIP_NAMES 只在后端没给（例如旧版本）时兜底。
+// id 与后端 state.wip_features 的取值保持一致。
 export const WIP_IDS=['coclucky','cut','fjclock','coc','qqt','satisfaction','zhangzhou'];
 const WIP_NAMES={
   coclucky:'幸运三日签',
@@ -20,18 +20,20 @@ const WIP_NAMES={
 };
 const WIP_NOTE='脚本已写但接口还没跑通，现在不能执行、不能注册定时任务、不能一键配置；跑通后会在这里直接放开。';
 
-// 统一出口：优先用后端给的 wip_features，没有才回落到上面的常量
+// 统一出口：优先用后端给的 wip_features，没有才回落到上面的常量。
+// 后端每项带 enabled（开发者用 CMCC_ENABLE_WIP 显式开启）：enabled=true 的功能视为已放开，
+// 不再进「开发中」清单，对应的 data-wip 按钮由 applyWipLocks 自动解锁。
 export function wipList(){
   const norm=x=>{
-    if(typeof x==='string'){const id=x.trim();return id?{id,name:WIP_NAMES[id]||id}:null;}
+    if(typeof x==='string'){const id=x.trim();return id?{id,name:WIP_NAMES[id]||id,enabled:false}:null;}
     if(!x||typeof x!=='object')return null;
     const id=String(x.id||'').trim();
     if(!id)return null;
-    return {id,name:String(x.name||'').trim()||WIP_NAMES[id]||id};
+    return {id,name:String(x.name||'').trim()||WIP_NAMES[id]||id,enabled:x.enabled===true};
   };
   const raw=(store.state||{}).wip_features;
   const fromBackend=Array.isArray(raw)?raw.map(norm).filter(Boolean):[];
-  if(fromBackend.length)return fromBackend;
+  if(fromBackend.length)return fromBackend.filter(f=>!f.enabled);
   return WIP_IDS.map(norm).filter(Boolean);
 }
 export function isWip(id){
@@ -136,7 +138,7 @@ export function renderTodo(){
   const items=[];
   if(!(STATE.raw_accounts||[]).length)
     items.push(['bad',html`<b>还没有账号</b> → 去「凭证与账号」点「新建账号」填手机号，再导入一次抓包文件`,
-      html`<button type="button" class="btn sm pri todo-act" data-nobusy data-act="nav-new-account">去新建账号</button>`]);
+      html`<button type="button" class="btn sm subtle todo-act" data-nobusy data-act="nav-new-account">去新建账号</button>`]);
   const ss=STATE.seckill_sessions||[];
   const dead=ss.filter(x=>{const l=sessLeftMin(x);return l!=null&&l<=0;});
   if(dead.length)items.push(['warn',html`秒杀会话已过期（${joinHtml(dead.map(x=>mask(x.phone||'')||x.file),'、')}）—— 晨间一站式任务（11:40）会重建，前提是那一刻票据还活着`,
@@ -144,8 +146,8 @@ export function renderTodo(){
   const frs=Object.entries(STATE.daily||{}).filter(([,v])=>v&&v.feed_reward);
   if(frs.length){
     const frBtn=frs.length===1
-      ? html`<button type="button" class="btn sm pri todo-act" data-act="bass-claim" data-key="${frs[0][0]}">立即领取</button>`
-      : html`<button type="button" class="btn sm pri todo-act" data-nobusy data-act="nav-to" data-p="bass">去福建活动领取</button>`;
+      ? html`<button type="button" class="btn sm subtle todo-act" data-act="bass-claim" data-key="${frs[0][0]}">立即领取</button>`
+      : html`<button type="button" class="btn sm subtle todo-act" data-nobusy data-act="nav-to" data-p="bass">去福建活动领取</button>`;
     items.push(['warn',html`<b>投喂累计奖励可领未领</b>：${joinHtml(frs.map(([k,v])=>html`${k} ${v.feed_reward.fodder} 饲料（${v.feed_reward.expire} 过期）`),'、')} —— 当晚作废，可运行福建活动领取`,frBtn]);
   }
   const noSign=[];
@@ -155,7 +157,7 @@ export function renderTodo(){
     if(signed!==todayLocal())noSign.push(`${mask(g.phone)}（${PLAT_CN[plat]||plat}）`);
   }));
   if(noSign.length)items.push(['sub',html`今日还没签到：${joinHtml(noSign,'、')} —— 晨间一站式任务（11:40）会自动补，也可在下方卡片手动点`,
-    html`<button type="button" class="btn sm pri todo-act" data-act="run-all" data-platform="all">立即签到领福利</button>`]);
+    html`<button type="button" class="btn sm subtle todo-act" data-act="run-all" data-platform="all">立即签到领福利</button>`]);
   const nx=(STATE.sched||[]).filter(x=>x.next&&x.name!=='MobileMailWatch')
     .sort((a,b)=>(a.next<b.next?-1:1))[0];
   if(nx)items.push(['acc',html`下一个自动任务：<b>${(STATE.sched_cn||{})[nx.kind]||nx.name}</b> ${nx.next}`,
@@ -188,7 +190,7 @@ export function renderKpiAndCards(){
     const ptsArr=vals.map((v,i)=>`${(i*100/(n-1)).toFixed(1)},${(24-21*v/mx).toFixed(1)}`);
     const pts=ptsArr.join(' ');
     const area=`0,27 ${pts} 100,27`;
-    return html`<svg class="spark" viewBox="0 0 100 28" preserveAspectRatio="none"><polygon class="spark-area" fill="var(--${colorVar})" points="${area}"/><polyline points="${pts}"/></svg>`;};
+    return html`<svg class="spark" viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true"><polygon class="spark-area" fill="var(--${colorVar})" points="${area}"/><polyline points="${pts}"/></svg>`;};
   const spF=spark(days,dks,'acc');
   const awFlowM=((aw.month)||{}).flow_mb||0;
   const flowMShow=Math.max(flowM,awFlowM);
@@ -264,11 +266,11 @@ export function renderKpiAndCards(){
           <div class="stat"><div class="k">阶段进度</div><div class="v wrap">${s.stage||'—'}</div></div>`}
         </div>
         <div class="acts">
-          ${isQ?html`<button type="button" class="btn sm pri" data-act="qwhd-run" data-key="${a.key}">签到</button>
+          ${isQ?html`<button type="button" class="btn sm subtle" data-act="qwhd-run" data-key="${a.key}">签到</button>
             <button type="button" class="btn sm" data-act="qwhd-run" data-key="${a.key}" data-dry="1">只读检查</button>
             <button type="button" class="btn sm" data-act="qwhd-run" data-key="${a.key}" data-claim="1">签到+领奖</button>
             <button type="button" class="btn sm" data-act="voucher-run" data-key="${a.key}" title="领券中心：按开放时间领未领的免费券">领券</button>`
-           :html`<button type="button" class="btn sm pri" data-act="bass-card-run" data-key="${a.key}" title="养成游戏签到，奖励饲料（600→900→1200g 累进），不是流量">签到领饲料</button>
+           :html`<button type="button" class="btn sm subtle" data-act="bass-card-run" data-key="${a.key}" title="养成游戏签到，奖励饲料（600→900→1200g 累进），不是流量">签到领饲料</button>
             <button type="button" class="btn sm" data-act="bass-card-run" data-key="${a.key}" data-dry="1">只读检查</button>
             <button type="button" class="btn sm" data-act="bass-card-run" data-key="${a.key}" data-claim="1" data-roll="1">领奖+骰子</button>`}
         </div>
