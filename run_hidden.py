@@ -15,7 +15,7 @@ import subprocess
 import sys
 
 # Win32 CREATE_NO_WINDOW：子进程不新建控制台窗口
-CREATE_NO_WINDOW = 0x08000000
+from cmcc_platform.process import WINDOWS_NO_WINDOW as CREATE_NO_WINDOW
 
 
 def main() -> int:
