@@ -88,3 +88,25 @@ def test_dashboard_routes_windows_operations_without_shell():
     command = start.call_args.args[1]
     assert command[:3] == ['powershell', '-NoProfile', '-Command']
     assert "-TaskName 'MobileMailWatch'" in command[3]
+
+
+def test_repeating_launchd_query_handles_calendar_list(tmp_path, monkeypatch):
+    scheduler = LaunchdScheduler(dashboard.SCHED_DEF, tmp_path, 'python3')
+    monkeypatch.setattr(LaunchdScheduler, 'directory', property(lambda self: tmp_path))
+    scheduler._path('daily').write_bytes(launchd_plist('cmcc.daily', ['python3'], tmp_path, 'hourly', '06:00'))
+    monkeypatch.setattr('os.getuid', lambda: 1000, raising=False)
+    with mock.patch('cmcc_platform.scheduler.subprocess.run', return_value=mock.Mock(returncode=0)):
+        assert scheduler._query_one('daily')['at'] == '00:00'
+
+
+def test_unix_units_use_data_logs_and_no_repeated_catchup(tmp_path, monkeypatch):
+    monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path))
+    scheduler = SystemdScheduler(dashboard.SCHED_DEF, tmp_path, 'python3')
+    assert scheduler.directory == tmp_path / 'systemd' / 'user'
+    service, timer = systemd_units(['python3'], tmp_path, '10m', '06:00')
+    assert 'TimeoutStartSec=12h' in service
+    assert 'Persistent=false' in timer
+    plist = plistlib.loads(launchd_plist('cmcc.mail', ['python3'], tmp_path, '10m', '06:00'))
+    assert plist['StandardOutPath'].endswith('cmcc.mail.out.log')
+    assert plist['StandardErrorPath'].endswith('cmcc.mail.err.log')
+
