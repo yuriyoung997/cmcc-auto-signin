@@ -172,7 +172,7 @@ def extract_har(msg):
     return None
 
 
-NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+from cmcc_platform.process import NO_WINDOW
 
 
 def catchup_after_import(cfg, lines) -> str:

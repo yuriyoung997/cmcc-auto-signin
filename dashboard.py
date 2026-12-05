@@ -55,7 +55,7 @@ def _data_dir() -> Path:
 MANUAL_MIN_PER_RUN = 5
 PORT = int(os.environ.get("CMCC_DASH_PORT", "8765"))
 IS_WIN = os.name == "nt"
-NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if IS_WIN else 0
+from cmcc_platform.process import NO_WINDOW, pythonw as platform_pythonw
 
 TODAY = lambda: datetime.now().strftime("%Y-%m-%d")
 
@@ -224,26 +224,7 @@ def load_json(p: Path):
 
 
 def _pythonw() -> str:
-    """无窗口的 Python 解释器（pythonw.exe），找不到返回空串。
-
-    计划任务用它 + run_hidden.py 启动 bat，桌面就不会再闪黑窗口。
-    冻结态下 sys.executable 是 exe 自己，绝不能拿它当解释器——那会让计划任务
-    每 2 分钟弹一次控制台窗口，而 bat 根本没跑。必须去找系统 Python。
-    """
-    if getattr(sys, "frozen", False):
-        import shutil
-        for name in ("pythonw", "python"):
-            exe = shutil.which(name)
-            if not exe:
-                continue
-            if name == "python":
-                cand = Path(exe).with_name("pythonw.exe")
-                if cand.exists():
-                    return str(cand)
-            return exe
-        return ""
-    cand = Path(sys.executable).with_name("pythonw.exe")
-    return str(cand) if cand.exists() else sys.executable
+    return platform_pythonw()
 
 
 def scan_accounts():
