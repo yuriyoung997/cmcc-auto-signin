@@ -16,6 +16,7 @@ secrets/
 *.har
 *.log
 *.json.bak
+.cmcc_*.json
 config*.json
 !config.example.json
 !config_fj.example.json

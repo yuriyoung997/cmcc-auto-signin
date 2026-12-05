@@ -41,7 +41,7 @@ EXPOSE 8765
 # The console refuses to start on a non-loopback host without a token, so a
 # healthy container always has one (env var or file-backed secret).
 HEALTHCHECK --interval=30s --timeout=6s --start-period=20s --retries=3 \
-    CMD python -c "import os,urllib.request as u; t=os.environ.get('CMCC_DASH_TOKEN','').strip(); p=os.environ.get('CMCC_DASH_TOKEN_FILE'); t=t or (open(p,encoding='utf-8').read().strip() if p else ''); r=u.Request('http://127.0.0.1:%s/api/state' % os.environ.get('CMCC_DASH_PORT','8765'), headers={'Authorization':'Bearer '+t} if t else {}); u.urlopen(r, timeout=4).read()"
+    CMD python -c "import os,urllib.request as u; p=os.environ.get('CMCC_DASH_TOKEN_FILE'); t=(open(p,encoding='utf-8').read().strip() if p else '') or os.environ.get('CMCC_DASH_TOKEN','').strip(); r=u.Request('http://127.0.0.1:%s/api/state' % os.environ.get('CMCC_DASH_PORT','8765'), headers={'Authorization':'Bearer '+t} if t else {}); u.urlopen(r, timeout=4).read()"
 
 # tini reaps children and forwards SIGTERM; dashboard installs a graceful handler.
 ENTRYPOINT ["/usr/bin/tini", "--"]

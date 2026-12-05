@@ -103,6 +103,10 @@ server {
     ssl_certificate_key /etc/letsencrypt/live/signin.example.com/privkey.pem;
 
     location / {
+        # 必须先在代理侧做访问认证（Basic Auth / mTLS / VPN / IP 白名单），
+        # 否则下面注入的 Bearer 会让任何能访问代理的人直接获得控制权。
+        auth_basic "cmcc";
+        auth_basic_user_file /etc/nginx/cmcc.htpasswd;
         # 代理自己持有 token，浏览器永远看不到它
         proxy_set_header Authorization "Bearer ${CMCC_DASH_TOKEN}";
         proxy_set_header Host $host;
@@ -118,7 +122,7 @@ server {
   端口下**不带端口**，所以应配置 `CMCC_DASH_TRUSTED_AUTHORITIES=signin.example.com`；
   若代理显式带上端口，则按实际值写成 `signin.example.com:端口`。
 - 不要让公网直接访问 `8765`；Compose 已把端口限制在 `127.0.0.1`。
-- 建议再加一层来源 IP 限制、Basic Auth 或 VPN，token 只是第二道防线。
+- **前置条件**：公开部署必须在代理侧配置访问认证（Basic Auth / mTLS / VPN / 来源 IP 限制）；仅 HTTPS 不能解决访问控制，示例中的 Bearer 由代理注入，不能替代它。
 - 必须使用 HTTPS：Bearer token 走明文 HTTP 等于泄露凭证。
 
 ## 5. 定时任务
