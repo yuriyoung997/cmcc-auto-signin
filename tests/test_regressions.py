@@ -140,6 +140,7 @@ class TestProjectDataIsolation(unittest.TestCase):
 # run_all 的参数分发与超时
 # ======================================================================
 
+@mock.patch.dict(__import__("os").environ, {"CMCC_ENABLE_WIP": "*"})
 class TestRunAllRouting(unittest.TestCase):
     def _run(self, argv, policy=None):
         cmds = []

@@ -87,6 +87,9 @@ def run(cfg: Config, go: bool, max_draws: int = MAX_DRAWS) -> list[str]:
 
 
 def main() -> int:
+    from features import blocked
+    if blocked("flipcard"):
+        return 0
     parser = argparse.ArgumentParser(description="漳州移动翻牌抽奖自动点击")
     parser.add_argument("--config", default="", help="单账号配置")
     parser.add_argument("--all", action="store_true", help="处理 configs 下全部账号")

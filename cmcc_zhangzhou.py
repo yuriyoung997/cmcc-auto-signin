@@ -151,6 +151,9 @@ def run(cfg: Config, *, dry_run: bool = False, max_draws: int = 5) -> dict:
 
 
 def main() -> int:
+    from features import blocked
+    if blocked("flipcard"):
+        return 0
     ap = argparse.ArgumentParser(description="漳州专属·山海漳州翻卡抽奖")
     ap.add_argument("--config", default="config.json", help="配置文件（需 app_token / 手机号）")
     ap.add_argument("--dry-run", action="store_true", help="只查是否有机会")

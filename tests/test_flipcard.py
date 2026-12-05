@@ -88,6 +88,7 @@ class TestApi(unittest.TestCase):
         call.assert_called_once_with(mock.ANY, "ref", "GET", F.LOTTERY_PATH)
 
 
+@mock.patch.dict(__import__("os").environ, {"CMCC_ENABLE_WIP": "*"})
 class TestMain(unittest.TestCase):
     def _main(self, argv, **patches):
         with mock.patch.object(sys, "argv", ["cmcc_flipcard.py"] + argv):

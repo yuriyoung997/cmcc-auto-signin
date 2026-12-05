@@ -234,6 +234,9 @@ def run(account, *, har: dict | None = None, cli_token: str = "",
 
 
 def main() -> int:
+    from features import blocked
+    if blocked("fjclock"):
+        return 0
     ap = argparse.ArgumentParser(description="福建移动「天天打卡」（wap.fj.10086.cn）")
     ap.add_argument("--config", default="config.json", help="账号配置文件")
     ap.add_argument("--bearer", default="", help="Bearer token（也可放配置/环境变量）")

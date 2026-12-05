@@ -445,6 +445,9 @@ def main() -> int:
     ap.add_argument("--dry-run", action="store_true", help="只查询状态，不签到")
     ap.add_argument("--debug", action="store_true")
     args = ap.parse_args()
+    from features import blocked
+    if blocked("coclucky" if args.lucky3 else "coc"):
+        return 0
 
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
