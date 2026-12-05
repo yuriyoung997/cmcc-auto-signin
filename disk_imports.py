@@ -17,6 +17,7 @@
   · 已经 import 过的同名模块会先从 sys.modules 里摘掉，保证拿到的是磁盘版。
 """
 
+import importlib.machinery
 import importlib.util
 import sys
 from pathlib import Path
@@ -37,8 +38,16 @@ class _DiskProjectFinder:
         # 别把「安装查找器的人」自己摘掉：install() 会清理同名模块，
         # 一旦清掉自己，后续 is_active() 就是另一个实例，状态全丢。
         self.names.discard("disk_imports")
+        # 平台适配层是包（调度/路径逻辑迁入后不再是顶层 .py），同样要磁盘优先
+        self.pkg = "cmcc_platform" if (base / "cmcc_platform" / "__init__.py").is_file() else None
+
+    def _is_pkg(self, fullname):
+        return bool(self.pkg) and (fullname == self.pkg or fullname.startswith(self.pkg + "."))
 
     def find_spec(self, fullname, path=None, target=None):
+        if self._is_pkg(fullname):
+            return importlib.machinery.PathFinder.find_spec(
+                fullname, [str(self.base)] if path is None else path)
         if "." in fullname or fullname not in self.names:
             return None
         src = self.base / (fullname + ".py")
@@ -68,7 +77,7 @@ def install(base=None):
 
     # 先摘掉启动阶段可能已经导入的冻结副本，再让查找器排在最前
     for name in list(sys.modules):
-        if "." not in name and name in finder.names:
+        if ("." not in name and name in finder.names) or finder._is_pkg(name):
             del sys.modules[name]
     if str(base) not in sys.path:
         sys.path.insert(0, str(base))

@@ -7,6 +7,7 @@
 基线：main（f97060f）。下面 _baseline_* 三个函数是从 `git show main:dashboard.py`
 原样拷来的调度器实现，用来断言重构后生成的 PowerShell 与重构前逐字符一致。
 """
+import unittest
 import json
 import subprocess
 import sys
@@ -448,3 +449,20 @@ def test_desktop_state_dir_windows_unchanged(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "executable", str(exe))
     monkeypatch.setattr(sys, "platform", "win32")
     assert app_desktop._state_dir() == tmp_path / "gui_data"
+
+
+class DiskImportsPackageTests(unittest.TestCase):
+    """D04 M1：冻结版也要能从磁盘热加载 cmcc_platform 包。"""
+
+    def test_finder_serves_platform_package_from_disk(self):
+        import disk_imports
+        from pathlib import Path
+        base = Path(disk_imports.__file__).resolve().parent
+        finder = disk_imports._DiskProjectFinder(base)
+        self.assertEqual(finder.pkg, "cmcc_platform")
+        spec = finder.find_spec("cmcc_platform")
+        self.assertIsNotNone(spec)
+        sub = finder.find_spec("cmcc_platform.paths", spec.submodule_search_locations)
+        self.assertIsNotNone(sub)
+        self.assertTrue(str(sub.origin).startswith(str(base)))
+        self.assertIsNone(finder.find_spec("os.path"))
