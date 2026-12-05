@@ -2,6 +2,11 @@
 
 按版本倒序记录。版本号与 git tag 一致；控制台左下角显示当前版本，点它可检查更新。
 
+## 未发布
+
+- HAR 导入：控制台新增「粘贴内容」入口，可直接粘贴 HAR / JSON 文本导入（回应 issue #11），无需上传文件；仍会校验号码归属并实时登录验证。
+- 周三充值日（`--wed`）归入「开发中」，需 `CMCC_ENABLE_WIP=wed` 开启；优惠专区抽奖（大转盘）已完成，恢复默认启用。
+
 ## v1.6.0 (2026-12-05)
 
 - 平台适配层：新增 `cmcc_platform/`，把计划任务、解释器/进程、数据目录从业务脚本中拆出。Windows 继续使用任务计划与原有批处理，行为不变；macOS 走 launchd，Linux 走用户级 systemd，Docker 使用进程内调度循环。业务脚本不再直接调用 PowerShell、`schtasks`、`taskkill` 或 `pythonw`。

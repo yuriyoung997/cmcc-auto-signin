@@ -10,7 +10,7 @@ import run_all
 
 
 @pytest.mark.parametrize("script,args,feature", [
-    ("cmcc_luck.py", [], "luck"), ("cmcc_cut.py", [], "cut"),
+    ("cmcc_cut.py", [], "cut"),
     ("cmcc_fj_clock.py", [], "fjclock"), ("cmcc_coc.py", [], "coc"),
     ("cmcc_coc.py", ["--lucky3"], "coclucky"), ("cmcc_qqt.py", [], "qqt"),
     ("cmcc_satisfaction.py", [], "satisfaction"),
@@ -29,7 +29,7 @@ def test_direct_entry_blocks_without_credentials(script, args, feature):
 def test_explicit_opt_in_is_selective_and_dynamic(monkeypatch, capsys):
     monkeypatch.delenv("CMCC_ENABLE_WIP", raising=False)
     assert features.is_wip("coc") and features.blocked("coc")
-    monkeypatch.setenv("CMCC_ENABLE_WIP", " coclucky, luck ")
+    monkeypatch.setenv("CMCC_ENABLE_WIP", " coclucky, cut ")
     assert not features.blocked("coclucky")
     assert features.blocked("coc")
     monkeypatch.setenv("CMCC_ENABLE_WIP", "*")
@@ -52,10 +52,11 @@ def test_run_all_skips_wip_and_runs_stable(tmp_path, monkeypatch, capsys):
         return [(key, "test", True, 0)]
     monkeypatch.setattr(run_all, "run_platform", fake_platform)
     monkeypatch.setattr(run_all, "run_script", mock.Mock(side_effect=AssertionError("unexpected process")))
+    monkeypatch.setattr(run_all, "run_luck", lambda *a, **k: called.append("luck") or [])
     run_all.main()
-    assert called == ["qwhd", "bass"]
+    assert called == ["qwhd", "bass", "luck"]
     out = capsys.readouterr().out
-    assert "全球通" in out and "优惠专区抽奖" in out and out.count("开发中") == 2
+    assert "全球通" in out and "优惠专区抽奖" not in out and out.count("开发中") == 1
 
 
 def test_platform_enable_reaches_runner(monkeypatch):
@@ -82,17 +83,15 @@ def test_dashboard_wip_platform_is_gated(monkeypatch, feature):
         assert result['ok']
 
 
-def test_dashboard_luck_is_gated_but_stable_all_runs(monkeypatch):
+def test_dashboard_luck_is_enabled_by_default(monkeypatch):
     import dashboard
     monkeypatch.delenv('CMCC_ENABLE_WIP', raising=False)
     monkeypatch.setattr(dashboard, '_start', mock.Mock(return_value={'ok': True}))
-    assert not dashboard._act_luck_run({}, [])['ok']
-    result = dashboard._act_run_all({'platform': 'all', 'luck': True}, [])
-    assert result['ok'] and '已跳过' in result['msg']
-    assert '--luck' not in dashboard._start.call_args.args[1]
-    assert dashboard._act_run_all({'platform': 'all', 'xunbao': False}, [])['ok']
-    monkeypatch.setenv('CMCC_ENABLE_WIP', 'luck')
     assert dashboard._act_luck_run({}, [])['ok']
+    result = dashboard._act_run_all({'platform': 'all', 'luck': True}, [])
+    assert result['ok'] and '已跳过' not in result.get('msg', '')
+    assert '--luck' in dashboard._start.call_args.args[1]
+    assert dashboard._act_run_all({'platform': 'all', 'xunbao': False}, [])['ok']
 
 
 def test_dashboard_state_wip_ids_and_enable(monkeypatch):

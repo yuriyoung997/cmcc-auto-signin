@@ -3,7 +3,6 @@ import os
 
 # id 是 CMCC_ENABLE_WIP 使用的稳定标识；platforms 也是 run_all 的平台名。
 WIP_FEATURES = {
-    "luck": {"name": "优惠专区抽奖", "scripts": ["cmcc_luck.py"], "platforms": ["luck"]},
     "coclucky": {"name": "幸运三日签", "scripts": ["cmcc_coc.py --lucky3"], "platforms": ["coclucky"]},
     "cut": {"name": "福建砍价", "scripts": ["cmcc_cut.py"], "platforms": ["cut"]},
     "fjclock": {"name": "天天打卡", "scripts": ["cmcc_fj_clock.py"], "platforms": ["fjclock"]},

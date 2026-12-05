@@ -917,9 +917,6 @@ def run_luck(dry_run: bool, tasks: bool = True) -> list:
     tasks=True 时先刷「加抽奖次数」的任务（4 个任务实测能换 2 次），
     再把次数抽完；False 就是老行为，只花已有次数。
     """
-    from features import blocked
-    if blocked("luck"):
-        return []
     confs = sorted(PLATFORMS["bass"]["dir"].glob("*.json"))
     if not confs:
         print("优惠专区抽奖：没有福建账号，跳过。")
