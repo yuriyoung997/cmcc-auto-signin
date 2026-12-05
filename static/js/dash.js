@@ -4,6 +4,70 @@ import {
   tokState, tokenBadge, signedBadge, fillSelKV,
 } from './core.js';
 
+// ---------------- 开发中（WIP）功能清单 ----------------
+// 兜底口径：后端 state.wip_features（[{id,name}]）接入后自动改用后端数据，
+// 届时把 WIP_IDS / WIP_NAMES 删掉即可，其余渲染与禁用逻辑都不用改。
+// id 尽量对齐 run_all.py 的 --platform 取值，后端定稿后以 state.wip_features 为准。
+export const WIP_IDS=['coclucky','cut','fjclock','coc','qqt','satisfaction','zhangzhou'];
+const WIP_NAMES={
+  coclucky:'幸运三日签',
+  cut:'福建砍价',
+  fjclock:'天天打卡',
+  coc:'周三充值日 7 日打卡（COC）',
+  qqt:'全球通',
+  satisfaction:'满意度',
+  zhangzhou:'漳州翻卡',
+};
+const WIP_NOTE='脚本已写但接口还没跑通，现在不能执行、不能注册定时任务、不能一键配置；跑通后会在这里直接放开。';
+
+// 统一出口：优先用后端给的 wip_features，没有才回落到上面的常量
+export function wipList(){
+  const norm=x=>{
+    if(typeof x==='string'){const id=x.trim();return id?{id,name:WIP_NAMES[id]||id}:null;}
+    if(!x||typeof x!=='object')return null;
+    const id=String(x.id||'').trim();
+    if(!id)return null;
+    return {id,name:String(x.name||'').trim()||WIP_NAMES[id]||id};
+  };
+  const raw=(store.state||{}).wip_features;
+  const fromBackend=Array.isArray(raw)?raw.map(norm).filter(Boolean):[];
+  if(fromBackend.length)return fromBackend;
+  return WIP_IDS.map(norm).filter(Boolean);
+}
+export function isWip(id){
+  return wipList().some(x=>x.id===id);
+}
+export function wipBadge(id){
+  return isWip(id)?html`<span class="badge wip" title="${WIP_NOTE}">开发中</span>`:'';
+}
+
+// 标了 data-wip 的按钮：开发中就锁死（挂 data-nobusy 让忙态逻辑别把它重新放开），
+// 后端把该功能移出 wip_features 后自动恢复成普通可点按钮。
+function applyWipLocks(){
+  document.querySelectorAll('[data-wip]').forEach(el=>{
+    if(isWip(el.dataset.wip)){el.setAttribute('data-nobusy','');el.disabled=true;}
+    else{el.removeAttribute('data-nobusy');el.disabled=false;}
+  });
+  document.querySelectorAll('[data-wip-tag]').forEach(el=>{
+    setHtml(el,wipBadge(el.dataset.wipTag));
+  });
+}
+
+export function renderWipPanel(){
+  applyWipLocks();
+  const box=$('wipBox'); if(!box)return;
+  const list=wipList();
+  setHtml(box,list.length
+    ? html`<div class="tablewrap" tabindex="0" role="region" aria-label="开发中的功能"><table class="fbtab"><caption class="sr-only">开发中的功能：名称、状态与当前不可用的操作</caption><thead><tr><th scope="col">功能</th><th scope="col" class="col-state">状态</th><th scope="col" class="col-ops">当前不可用的操作</th></tr></thead><tbody>${
+        list.map(f=>html`<tr><td>${f.name}</td><td><span class="badge wip">开发中</span></td>
+          <td class="col-ops"><button type="button" class="btn sm" data-nobusy disabled title="${WIP_NOTE}">运行</button>
+            <button type="button" class="btn sm" data-nobusy disabled title="${WIP_NOTE}">注册定时</button>
+            <button type="button" class="btn sm" data-nobusy disabled title="${WIP_NOTE}">一键配置</button></td></tr>`)
+      }</tbody></table></div>
+      <div class="muted mt-8">${WIP_NOTE}</div>`
+    : html`<div class="empty">没有开发中的功能。</div>`);
+}
+
 // ---------------- 环境栏 & 导航 / 福建子标签角标 ----------------
 export function renderEnv(){
   const STATE=store.state||{};
@@ -221,6 +285,8 @@ export function renderKpiAndCards(){
       <div class="acct-body">${plats.length?plats:html`<div class="plat"><div class="empty">未配置任何平台，请到「凭证与账号」新建账号并导入抓包文件</div></div>`}</div>
     </div>`;
   }));
+  // 开发中清单与总览同属一页，挂在这一片里渲染，省得再动 app.js 的切片表
+  renderWipPanel();
 }
 
 // ---------------- 总览：到账台账折叠 / 筛选 ----------------
