@@ -34,6 +34,17 @@ export function updateBassFodder(){
   bf.textContent=st.fodder!=null?(`当前 ${st.fodder}g`+(st.stage?` · ${st.stage}`:'')):'';
 }
 
+// ---------------- 弹层内错误槽（错误条不再被遮罩挡在 #errBox 后面） ----------------
+export function clearModalErr(){
+  const b=$('mErr'); if(!b)return;
+  b.classList.remove('on');setHtml(b,'');
+}
+export function showModalErr(msg){
+  const b=$('mErr'); if(!b)return;
+  setHtml(b,msg||'操作失败，请稍后重试或到「日志」页查看详情');
+  b.classList.add('on');
+}
+
 // ---------------- 账号管理（新建 / 改手机号 / 单账号推送） ----------------
 export function renderAccounts(){
   const STATE=store.state||{};
@@ -43,8 +54,8 @@ export function renderAccounts(){
     setHtml(box,html`<div class="empty">还没有账号。点下面「新建账号」填手机号，再导入一次抓包文件即可。</div>`);
     return;
   }
-  setHtml(box,html`<div class="tablewrap"><table class="fbtab"><thead><tr>
-    <th class="col-phone">号码</th><th class="col-type">账号类型</th><th class="col-plat">平台</th><th>配置文件</th><th class="col-badge">凭证</th><th class="col-badge">失败推送</th><th class="col-act">操作</th>
+  setHtml(box,html`<div class="tablewrap" tabindex="0" role="region" aria-label="账号列表"><table class="fbtab"><caption class="sr-only">账号列表：号码、账号类型、平台、配置文件、凭证、失败推送与操作</caption><thead><tr>
+    <th scope="col" class="col-phone">号码</th><th scope="col" class="col-type">账号类型</th><th scope="col" class="col-plat">平台</th><th scope="col">配置文件</th><th scope="col" class="col-badge">凭证</th><th scope="col" class="col-badge">失败推送</th><th scope="col" class="col-act">操作</th>
     </tr></thead><tbody>${accts.map(a=>{
       const notify=(a.has_bark||a.has_sendkey||a.has_pushplus)
         ? html`<span class="badge ok">已配置</span>` : html`<span class="badge na">未配置</span>`;
@@ -71,6 +82,7 @@ export function deleteAccount(file){
 }
 
 export function openNewAccount(){
+  clearModalErr();
   openModal('新建账号',html`
     <div class="infobox">先建一份空配置，再导入抓包文件，凭证会自动填进去。文件名默认用手机号尾号，方便认。只有「全球通」账号会运行全球通任务，普通账号一律不跑。</div>
     <div class="frow"><label for="naPlat">平台</label>
@@ -87,11 +99,13 @@ export function openNewAccount(){
 export async function saveNewAccount(){
   const r=await act({action:'account_new',plat:V('naPlat'),phone:V('naPhone'),name:V('naName'),account_type:V('naType')});
   if(r&&r.ok)closeModal();
+  else showModalErr(r&&r.err);
 }
 
 export function editAccount(file){
   const STATE=store.state||{};
   const a=(STATE.raw_accounts||[]).find(x=>x.file===file)||{};
+  clearModalErr();
   openModal('编辑账号 · '+file,html`
     <div class="infobox">手机号用于把抓包文件里的凭证归到正确的号上。推送配好后，任一账号失败会通知到手机。<b>推送框留空 = 不修改</b>；要清除请点「清除推送配置」。</div>
     <div class="frow"><label for="eaType">账号类型</label><select class="inp inp-md" id="eaType"><option value="normal" ${a.account_type!=='global'?'selected':''}>普通账号</option><option value="global" ${a.account_type==='global'?'selected':''}>全球通</option></select></div>
@@ -113,10 +127,12 @@ export async function saveAccount(file){
   if(V('eaPushplus'))body.pushplus_token=V('eaPushplus');
   const r=await act(body);
   if(r&&r.ok)closeModal();
+  else showModalErr(r&&r.err);
 }
 export async function clearNotify(file){
   const r=await act({action:'account_save',file:file,bark_url:'',serverchan_sendkey:'',pushplus_token:''});
   if(r&&r.ok)closeModal();
+  else showModalErr(r&&r.err);
 }
 
 // ---------------- 福建活动子标签控制 ----------------
@@ -130,10 +146,30 @@ export function setBassTab(tab){
     const on=b.dataset.bt===_bassTab;
     b.classList.toggle('on',on);
     b.setAttribute('aria-selected',on?'true':'false');
+    b.setAttribute('tabindex',on?'0':'-1');   // roving tabindex：整组只占一个 Tab 停靠点
   });
   document.querySelectorAll('#p-bass .panel[data-bass-group]').forEach(p=>{
     const show=_bassTab==='all'||p.dataset.bassGroup===_bassTab;
     p.classList.toggle('bass-hidden',!show);
+  });
+}
+
+// WAI-ARIA Tabs：方向键 / Home / End 在组内漫游并即时切换
+let _bassKeysBound=false;
+function bindBassTabKeys(){
+  if(_bassKeysBound)return;
+  const box=$('bassTabs'); if(!box)return;
+  _bassKeysBound=true;
+  box.addEventListener('keydown',e=>{
+    if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight'&&e.key!=='Home'&&e.key!=='End')return;
+    const tabs=Array.from(box.querySelectorAll('.subtab'));
+    const cur=tabs.findIndex(b=>b.dataset.bt===_bassTab);
+    if(cur<0||!tabs.length)return;
+    const nxt=e.key==='ArrowLeft'?(cur-1+tabs.length)%tabs.length
+      :(e.key==='ArrowRight'?(cur+1)%tabs.length:(e.key==='Home'?0:tabs.length-1));
+    e.preventDefault();
+    setBassTab(tabs[nxt].dataset.bt);
+    try{tabs[nxt].focus();}catch(_){}
   });
 }
 
@@ -144,6 +180,7 @@ export function initBassTab(){
     if(BASS_TABS.includes(savedTab))_bassTab=savedTab;
   }catch(_){}
   setBassTab(_bassTab);
+  bindBassTabKeys();
 }
 
 // ---------------- 福建活动各模块渲染 ----------------
@@ -158,6 +195,12 @@ function liveStateKeys(map){
 export function hasThreshold(name){
   const n=String(name||'').replace(/无门槛/g,'');
   return /满\s*\d|门槛/.test(n);
+}
+
+// 各活动卡片统一的时间戳口径：只显示「月-日 时:分」，没查过就显示破折号
+function stampOf(a){
+  const u=(a&&a.updated)||'';
+  return u?u.slice(5):'—';
 }
 
 export function renderLuck(){
@@ -179,10 +222,9 @@ export function renderLuck(){
         <td class="${isWin?'tone-ok':'tone-sub'}">${isWin?'★ ':''}${p.name||'—'}</td>
         <td class="num">${p.life?p.life+' 天':''}</td></tr>`;
     };
-    const thead=html`<thead><tr><th class="col-time-sm">时间</th><th>奖品</th><th class="col-num num">有效期</th></tr></thead>`;
+    const thead=html`<thead><tr><th scope="col" class="col-time-sm">时间</th><th scope="col">奖品</th><th scope="col" class="col-num num">有效期</th></tr></thead>`;
     const free=ps.filter(p=>!hasThreshold(p.name)), gated=ps.filter(p=>hasThreshold(p.name));
     const title=`${k}${a.phone?' · '+mask(a.phone):''}`;
-    const stamp=(a.updated||'').slice(5);
     if(a.surplus==null&&!ps.length){
       return html`<article class="act-card compact is-empty"><div class="act-card-head"><span class="acct-name">${title}</span><div class="acct-right"><span class="badge na">未查询</span></div></div></article>`;
     }
@@ -193,12 +235,12 @@ export function renderLuck(){
       :(sur>0?html`<span class="badge warn">可抽</span>`:html`<span class="badge na">无次数</span>`);
     const got=ps.filter(p=>p.name&&p.name.indexOf('谢谢')<0).length;
     return html`<article class="act-card compact">
-      <div class="act-card-head"><span class="acct-name">${title}</span><div class="acct-right">${badge}<span>${stamp}</span></div></div>
+      <div class="act-card-head"><span class="acct-name">${title}</span><div class="acct-right">${badge}<span>${stampOf(a)}</span></div></div>
       <div class="act-line">剩 <b>${sur!=null?sur:'—'}</b> 次 · ${dayOn?'今日':'上次'}中奖 <b>${wins}</b> 次</div>
       ${ps.length?html`<details class="act-details">
         <summary>奖品明细（最近 ${ps.length} 次${got?`，中 ${got} 次`:''}）</summary>
-        <div class="act-details-body">${free.length?html`<div class="tablewrap"><table class="fbtab">${thead}<tbody>${free.map(rowOf)}</tbody></table></div>`:html`<div class="muted">没有无门槛奖品</div>`}
-          ${gated.length?html`<details class="act-details"><summary>有门槛（${gated.length}）</summary><div class="tablewrap"><table class="fbtab">${thead}<tbody>${gated.map(rowOf)}</tbody></table></div></details>`:''}</div>
+        <div class="act-details-body">${free.length?html`<div class="tablewrap" tabindex="0" role="region" aria-label="无门槛奖品明细"><table class="fbtab"><caption class="sr-only">无门槛奖品明细：时间、奖品与有效期</caption>${thead}<tbody>${free.map(rowOf)}</tbody></table></div>`:html`<div class="muted">没有无门槛奖品</div>`}
+          ${gated.length?html`<details class="act-details"><summary>有门槛（${gated.length}）</summary><div class="tablewrap" tabindex="0" role="region" aria-label="有门槛奖品明细"><table class="fbtab"><caption class="sr-only">有门槛奖品明细：时间、奖品与有效期</caption>${thead}<tbody>${gated.map(rowOf)}</tbody></table></div></details>`:''}</div>
       </details>`:''}
     </article>`;
   })}</div>`);
@@ -216,17 +258,21 @@ export function renderXunbao(){
   const today=todayLocal();
   setHtml(box,html`<div class="act-cards">${keys.map(k=>{
     const a=xb[k]||{};
+    const title=`${k}${a.phone?' · '+mask(a.phone):''}`;
+    // 与抽奖 / 消消乐保持一致：从未查过的账号显示「未查询」，而不是「第 0/29 格」
+    if(!a.updated&&a.seq==null&&a.dice==null&&!(a.last_prizes||[]).length&&!(a.tasks||[]).length){
+      return html`<article class="act-card compact is-empty"><div class="act-card-head"><span class="acct-name">${title}</span><div class="acct-right"><span class="badge na">未查询</span></div></div></article>`;
+    }
     const seq=a.seq||0, total=a.total||29;
     const pct=total?Math.min(100,Math.round(seq/total*100)):0;
     const dayRolls=(a.day===today)?(a.day_rolls||0):0;
     const ps=(a.last_prizes||[]);
     const tasks=(a.tasks||[]);
     const pend=tasks.filter(t=>!t.done).map(t=>t.name);
-    const title=`${k}${a.phone?' · '+mask(a.phone):''}`;
     const badge=a.treasure_claim_required?html`<span class="badge warn">★ 宝箱待开</span>`
       :(a.dice>0?html`<span class="badge signed">可投 ${a.dice} 次</span>`:html`<span class="badge na">骰子用尽</span>`);
     return html`<article class="act-card compact">
-      <div class="act-card-head"><span class="acct-name">${title}</span><div class="acct-right">${badge}<span>${(a.updated||'').slice(5)}</span></div></div>
+      <div class="act-card-head"><span class="acct-name">${title}</span><div class="acct-right">${badge}<span>${stampOf(a)}</span></div></div>
       <div class="act-line">第 <b>${seq}</b>/${total} 格 · 骰子 <b>${a.dice!=null?a.dice:'—'}</b> · 今日投 <b>${dayRolls}</b></div>
       <div class="pbar"><div class="pbar-fill ok" style="width:${pct}%"></div></div>
       ${pend.length?html`<div class="muted">待做任务：${pend.join('、')}</div>`:''}
@@ -334,10 +380,10 @@ export function renderFlowbank(){
     const done=ids.length-todo.length;
     return html`<article class="act-card">
       <div class="act-card-head"><span class="acct-name">${k}${phone?' · '+mask(phone):''}</span>
-        <div class="acct-right"><span class="badge ${todo.length?'signed':'ok'}">${todo.length?`可做 ${todo.length} 项`:'全部完成'}</span><span>${(acc.updated||'—').slice(5)}</span></div></div>
+        <div class="acct-right"><span class="badge ${todo.length?'signed':'ok'}">${todo.length?`可做 ${todo.length} 项`:'全部完成'}</span><span>${stampOf(acc)}</span></div></div>
       <div class="muted">已完成 ${done}/${ids.length}${todo.length?html` · 可得 <b>+${mbTxt}</b>`:''}</div>
       <details class="act-details"><summary>任务明细（${ids.length} 项）</summary>
-        <div class="tablewrap"><table class="fbtab"><thead><tr><th>任务</th><th class="col-state">周期</th><th class="col-num">奖励</th><th class="col-state">状态</th><th class="col-ts">上次完成</th><th class="col-time">下次可做</th></tr></thead>
+        <div class="tablewrap" tabindex="0" role="region" aria-label="流量银行任务明细"><table class="fbtab"><caption class="sr-only">流量银行任务明细：任务、周期、奖励、状态、上次完成与下次可做时间</caption><thead><tr><th scope="col">任务</th><th scope="col" class="col-state">周期</th><th scope="col" class="col-num">奖励</th><th scope="col" class="col-state">状态</th><th scope="col" class="col-ts">上次完成</th><th scope="col" class="col-time">下次可做</th></tr></thead>
         <tbody>${rows}</tbody></table></div></details></article>`;
   })}</div>`);
 }
@@ -424,7 +470,7 @@ export function renderXxl(){
     return html`<article class="act-card">
       <div class="act-card-head">
         <span class="acct-name">${title}</span>
-        <div class="acct-right">${badge}<span>${x.updated||''}</span></div>
+        <div class="acct-right">${badge}<span>${stampOf(x)}</span></div>
       </div>
       <div class="act-card-metrics">
         <div class="act-metric"><div class="k">剩余体力</div><div class="v${typeof stamina==='number'&&stamina>0?' tone-warn':''}">${stamina!=null?html`${stamina}<small> 点</small>`:'—'}</div></div>

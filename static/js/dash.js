@@ -11,12 +11,23 @@ export function renderEnv(){
   setHtml('envBox',env.ok===false
     ? html`<div class="envbar"><b>任务暂时跑不了</b>\n${env.msg}</div>` : '');
   $('hsub').textContent=`${(STATE.accounts||[]).length} 个号码 · ${(STATE.raw_accounts||[]).length} 份配置`;
+  // 手机端侧栏底部整块被隐藏，版本号与更新入口改由外观弹层里的这一枚承担
+  const pop=$('verBadgePop');
+  if(pop)pop.textContent=STATE.version?('v'+STATE.version):'查看版本与更新';
 }
 
 function setNavBadge(p,cls,tip){
   const el=$('nb-'+p);if(!el)return;
   el.className='nav-badge'+(cls?' '+cls:'');
   if(tip)el.title=tip; else el.removeAttribute('title');
+  // 角标原本只有一个色点，屏幕阅读器读不出状态，补一段视觉隐藏文案
+  setHtml(el,tip?html`<span class="sr-only">${tip}</span>`:'');
+}
+
+function setTabDot(el,on,txt){
+  if(!el)return;
+  el.classList.toggle('on',!!on);
+  setHtml(el,on?html`<span class="sr-only">${txt}</span>`:'');
 }
 
 export function renderNavBadges(){
@@ -37,9 +48,9 @@ export function renderNavBadges(){
   setNavBadge('bass',bassTips.length?'warn':'',bassTips.join(' · '));
 
   const btDaily=$('bt-dot-daily'), btPlay=$('bt-dot-play'), btXxl=$('bt-dot-xxl');
-  if(btDaily)btDaily.classList.toggle('on',!!(hasFr||hasDailyOpen));
-  if(btPlay)btPlay.classList.toggle('on',!!hasXbChest);
-  if(btXxl)btXxl.classList.toggle('on',!!hasXxlReady);
+  setTabDot(btDaily,hasFr||hasDailyOpen,hasFr?'有投喂累计奖励待领':'今日签到还没做');
+  setTabDot(btPlay,hasXbChest,'有寻宝宝箱待开');
+  setTabDot(btXxl,hasXxlReady,'消消乐有体力可跑');
 
   const ss=STATE.seckill_sessions||[];
   const hasDeadSess=ss.some(x=>{const l=sessLeftMin(x);return l!=null&&l<=0;});
@@ -86,8 +97,9 @@ export function renderTodo(){
   if(nx)items.push(['acc',html`下一个自动任务：<b>${(STATE.sched_cn||{})[nx.kind]||nx.name}</b> ${nx.next}`,
     html`<button type="button" class="btn sm todo-act" data-nobusy data-act="nav-to" data-p="sched">查看任务</button>`]);
   const lvCls=items.some(x=>x[0]==='bad')?'lv-bad':(items.some(x=>x[0]==='warn')?'lv-warn':'lv-ok');
+  const LV_CN={bad:'需立即处理',warn:'需注意',sub:'提示',acc:'提示'};
   setHtml(box,html`<div class="todo ${lvCls}"><div class="th">现在需要你做什么<span class="todo-cnt">${items.length} 项</span></div>${
-    items.map(([lv,t,actHtml])=>html`<div class="it"><span class="dot lv-${lv}"></span><span class="txt">${t}</span>${actHtml||''}</div>`)
+    items.map(([lv,t,actHtml])=>html`<div class="it"><span class="dot lv-${lv}"></span><span class="sr-only">${LV_CN[lv]||''}：</span><span class="txt">${t}</span>${actHtml||''}</div>`)
   }</div>`);
 }
 
@@ -128,13 +140,16 @@ export function renderKpiAndCards(){
   const awToday=((STATE.awards||{}).today)||{};
   const dayFlow=awToday.flow_mb||0;
   const dayFee=awToday.fee_yuan||0, dayFeeCnt=awToday.fee_count||0;
+  // 日均按本月已过天数算（话费券是零星几张，日均没有参考价值，只给流量算）
+  const avgFlowTxt=awFmt(flowMShow/Math.max(1,new Date().getDate()));
+  const noAcct=!accts.length;
   setHtml('sumbar',html`
-    <div class="kpi kpi-flow" title="签到 / 领奖 / 转盘合计（付费流量包不计入）"><div class="k">本月已得流量</div><div class="v">${flowMShow>=1024?html`${(flowMShow/1024).toFixed(2)}<small>GB</small>`:html`${flowMShow.toFixed(0)}<small>MB</small>`}</div><div class="c">签到 / 领奖 / 转盘合计</div>${spF}</div>
+    <div class="kpi kpi-flow" title="签到 / 领奖 / 转盘合计（付费流量包不计入）"><div class="k">本月已得流量</div><div class="v">${flowMShow>=1024?html`${(flowMShow/1024).toFixed(2)}<small>GB</small>`:html`${flowMShow.toFixed(0)}<small>MB</small>`}</div><div class="c">签到 / 领奖 / 转盘合计 · 日均 ${avgFlowTxt}</div>${spF}</div>
     <div class="kpi kpi-flow" title="今天到手的流量，含签到 / 领奖 / 转盘"><div class="k">本日已得流量</div><div class="v">${dayFlow>=1024?html`${(dayFlow/1024).toFixed(2)}<small>GB</small>`:html`${dayFlow.toFixed(0)}<small>MB</small>`}</div><div class="c">今天到手（含抽奖）</div></div>
     <div class="kpi kpi-fee" title="无门槛话费券合计，话费手气红包不计入"><div class="k">本月已得话费</div><div class="v">${fy(feeYuan)}<small>元</small></div><div class="c">共 ${feeM} 张 · 历史 ${feeAll} 张 / ¥${fy(feeYuanAll)}</div>${spFee}</div>
     <div class="kpi kpi-fee" title="今天无门槛话费券合计，话费手气红包不计入"><div class="k">本日已得话费</div><div class="v">${fy(dayFee)}<small>元</small></div><div class="c">今日共 ${dayFeeCnt} 张无门槛券</div></div>
-    <div class="kpi kpi-sys"><div class="k">凭证可用</div><div class="v">${okTok}<small>/ ${accts.length} 份</small></div><div class="c">每号两份（全国 + 福建）</div></div>
-    <div class="kpi kpi-sys"><div class="k">账号数</div><div class="v">${STATE.accounts.length}<small>个号码</small></div><div class="c">过期需重新抓包导入</div></div>`);
+    <div class="kpi kpi-sys"><div class="k">凭证可用</div><div class="v">${okTok}<small>/ ${accts.length} 份</small></div><div class="c">${noAcct?'还没有账号，先到「凭证与账号」新建':'每号两份（全国 + 福建）'}</div></div>
+    <div class="kpi kpi-sys"><div class="k">账号数</div><div class="v">${STATE.accounts.length}<small>个号码</small></div><div class="c">${noAcct?'导入抓包文件后凭证自动填入':'过期需重新抓包导入'}</div></div>`);
   // 运行记录统计条（分组渲染账号卡）
   setHtml('cards',(STATE.accounts||[]).map(g=>{
     const platEntries=Object.entries(g.plats||{});
@@ -165,7 +180,7 @@ export function renderKpiAndCards(){
         if(tk)parts.push(tk+'任务');
         const tip=`${h.date.slice(5)} · ${parts.length?parts.join(' · '):'无记录'}`;
         const cls=(f>0||tk>0)?'bar':'bar off';
-        return html`<div class="${cls}" tabindex="0" aria-label="${tip}" style="height:${hgt}%"><span class="tip">${tip}</span></div>`;
+        return html`<div class="${cls}" role="img" tabindex="0" aria-label="${tip}" style="height:${hgt}%"><span class="tip">${tip}</span></div>`;
       });
       const dates=hist.map(h=>html`<span>${h.date.slice(8)}</span>`);
       return html`<div class="plat">
@@ -193,7 +208,7 @@ export function renderKpiAndCards(){
             <button type="button" class="btn sm" data-act="bass-card-run" data-key="${a.key}" data-dry="1">只读检查</button>
             <button type="button" class="btn sm" data-act="bass-card-run" data-key="${a.key}" data-claim="1" data-roll="1">领奖+骰子</button>`}
         </div>
-        ${hist.length&&hasData?html`<div class="hist"><div class="t">近 7 天记录（流量 / 任务）</div><div class="bars">${bars}</div><div class="bardates">${dates}</div></div>`:html`<div class="hist"><div class="t">近 7 天</div><div class="empty">暂无记录</div></div>`}
+        ${hist.length&&hasData?html`<div class="hist"><div class="t">近 7 天记录（流量 / 任务）</div><div class="bars" role="group" aria-label="近 7 天流量与任务记录">${bars}</div><div class="bardates" aria-hidden="true">${dates}</div></div>`:html`<div class="hist"><div class="t">近 7 天</div><div class="empty">暂无记录</div></div>`}
       </div>`;
     });
     const totalP=platEntries.length;
@@ -248,7 +263,7 @@ export function renderAwTable(){
   const total=rows.length;
   const shown=awExpanded?rows:rows.slice(0,AW_PAGE);
   setHtml(tb,shown.length
-    ? html`<tr><th>到手时间</th><th>号码</th><th>来源</th><th>到手内容</th><th class="num">面额</th><th class="num">折合流量</th></tr>${
+    ? html`<caption class="sr-only">到账台账：到手时间、号码、来源、到手内容、面额与折合流量</caption><tr><th scope="col">到手时间</th><th scope="col">号码</th><th scope="col">来源</th><th scope="col">到手内容</th><th scope="col" class="num">面额</th><th scope="col" class="num">折合流量</th></tr>${
         shown.map(r=>html`<tr>
           <td class="muted">${(r.at||'').slice(5,16)}</td>
           <td>${r.account?mask(r.account):'—'}</td>
@@ -257,7 +272,7 @@ export function renderAwTable(){
           <td class="num">${(r.yuan||0)>0?'¥'+fy(r.yuan):'—'}</td>
           <td class="num">${(r.size_mb||0)>0?awFmt(r.size_mb):'—'}</td></tr>`)
       }`
-    : html`<tr><td colspan="6" class="td-empty">${allTotal?'当前筛选没有记录（可重置上方下拉框查看全部）':'还没有到账记录 —— 领到流量或券会自动出现在这里'}</td></tr>`);
+    : html`<caption class="sr-only">到账台账：当前没有可显示的记录</caption><tr><td colspan="6" class="td-empty">${allTotal?'当前筛选没有记录（可重置上方下拉框查看全部）':'还没有到账记录 —— 领到流量或券会自动出现在这里'}</td></tr>`);
   const btn=$('awMoreBtn');
   if(btn){btn.textContent=awExpanded?'收起':'展开全部';setHidden(btn,total<=AW_PAGE);}
   const hint=$('awHint');
@@ -280,9 +295,9 @@ export function renderEff(){
   $('effHint').textContent=`今日已运行 ${e.today_runs||0} 次 · 节省时间按人工每轮约 5 分钟估算`;
   const runs=e.recent||[];
   setHtml('runtab',runs.length
-    ? html`<tr><th>时间</th><th>任务</th><th class="num">耗时</th><th>结果</th></tr>${runs.map(r=>html`<tr>
+    ? html`<caption class="sr-only">运行记录：时间、任务、耗时与结果</caption><tr><th scope="col">时间</th><th scope="col">任务</th><th scope="col" class="num">耗时</th><th scope="col">结果</th></tr>${runs.map(r=>html`<tr>
         <td class="muted">${r.ts}</td><td>${r.label}</td>
         <td class="num">${r.sec>=60?Math.floor(r.sec/60)+'分'+Math.round(r.sec%60)+'秒':r.sec+'秒'}</td>
-        <td class="${r.ok?'ok':(r.partial?'warn':'bad')}">${r.ok?'成功':(r.partial?`部分成功 ${r.partial[0]}/${r.partial[1]}`:'失败')}</td></tr>`)}`
-    : html`<tr><td class="td-empty">暂无运行记录 — 跑一次签到或刷新状态后自动记录</td></tr>`);
+        <td class="${r.ok?'ok':(r.partial?'warn':'bad')}">${r.ok?'✓ 成功':(r.partial?`◐ 部分成功 ${r.partial[0]}/${r.partial[1]}`:'✗ 失败')}</td></tr>`)}`
+    : html`<caption class="sr-only">运行记录：当前没有记录</caption><tr><td class="td-empty">暂无运行记录 — 跑一次签到或刷新状态后自动记录</td></tr>`);
 }
