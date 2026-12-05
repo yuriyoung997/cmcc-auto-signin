@@ -67,10 +67,10 @@ security / UniformTypeIdentifiers`，pip 会在 macOS 上自动带下来；不�
 避免和 pywebview 版本组合冲突。Windows 由 `build_exe.bat` 单独安装 pywebview
 （环境标记不含 `win32`），Linux 无头环境不受影响。
 
-## 4. LaunchdScheduler 审查（**未修改 scheduler.py**，交 C01/Codex 处理）
+## 4. LaunchdScheduler 历史审查记录
 
 审查对象：`cmcc_platform/scheduler.py`（merge `integration/multiplatform` 后的版本）。
-以下均可在纯 Python 下复现/推断，**未在真机 `launchctl` 上验证**。
+以下 B1–B6 为修复前的审查记录，现已在代码中修复；**未在真机 `launchctl` 上验证**。
 
 ### B1（高）重复型任务的状态查询会抛异常
 
@@ -171,9 +171,14 @@ frozen 下不再做 legacy 目录探测，同时提供首次启动从 `config.ex
 - [ ] `launchctl bootstrap/bootout` 在真实 GUI session 下的行为（B1/B5 修复后需复测）
 - [ ] 定时任务真实触发、日志落盘、跨睡眠/唤醒
 - [ ] arm64 与 x86_64 产物在对应硬件上的运行
-- [ ] 打包版账号配置读写（B6 未解决，预期不可用）
+- [ ] 打包版账号配置读写（B6 已修复，待实机复测）
 - [ ] `osascript` 错误弹窗
 
 CI 能覆盖的只有：单测矩阵（含 macOS x86_64/arm64 的 Python 单测）、
 `import app_desktop` 自检、以及构建脚本在 runner 上的产出与 `lipo`/`codesign` 校验。
 **CI 通过 ≠ 真机验证。**
+
+
+## 调度器与数据目录修复状态
+
+未真机验证。已修复计划任务使用用户数据及日志目录、打包版任务入口、状态查询和开发中功能门控；系统调度行为仍需在对应平台实机验证。

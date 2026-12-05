@@ -35,7 +35,7 @@ from pathlib import Path
 from common import (RotatingLog, Tee, app_base, atomic_write_json, child_cmd, file_lock,
                     collect_notify_settings, load_awards,
                     load_json, load_policy, notify, notify_credentials, notify_once, parse_result,  # noqa: F401  测试用 mock.patch.object 按字符串引用 run_all.notify，须保留
-                    stats_key, update_json)   # 导入即固定 UTF-8 输出
+                    stats_key, update_json, script_path)   # 导入即固定 UTF-8 输出
 
 BASE = app_base()
 
@@ -352,13 +352,13 @@ PLATFORMS = {
     "qwhd": {
         "name": "qwhdhub (wx.10086.cn)",
         "dir": BASE / "configs",
-        "script": BASE / "cmcc_sign.py",
+        "script": script_path("cmcc_sign.py"),
         "id_field": "phone",
     },
     "bass": {
         "name": "BASS (wap.fj.10086.cn)",
         "dir": BASE / "configs_fj",
-        "script": BASE / "cmcc_fj.py",
+        "script": script_path("cmcc_fj.py"),
         "id_field": "phone",
     },
     "doumi": {
@@ -366,7 +366,7 @@ PLATFORMS = {
         # 默认不进 all，避免每次签到都重复请求；用 --doumi 或 --platform doumi 单独跑。
         "name": "AI豆苗养成记 (dev.coc.10086.cn)",
         "dir": BASE / "configs",
-        "script": BASE / "cmcc_doumi.py",
+        "script": script_path("cmcc_doumi.py"),
         "id_field": "phone",
     },
     "qqt": {
@@ -374,7 +374,7 @@ PLATFORMS = {
         # 默认不进 all，只有显式 --qqt / --platform qqt 才跑，且跳过没配凭证的账号。
         "name": "全球通签到 (qqt.cmicrwx.cn)",
         "dir": BASE / "configs",
-        "script": BASE / "cmcc_qqt.py",
+        "script": script_path("cmcc_qqt.py"),
         "id_field": "phone",
     },
     "coc": {
@@ -382,7 +382,7 @@ PLATFORMS = {
         # （App 内 COC 活动页登录下发，约 30 分钟过期）。默认不进 all。
         "name": "COC 7日打卡 (dev.coc.10086.cn)",
         "dir": BASE / "configs",
-        "script": BASE / "cmcc_coc.py",
+        "script": script_path("cmcc_coc.py"),
         "id_field": "phone",
     },
     "coclucky": {
@@ -390,7 +390,7 @@ PLATFORMS = {
         # 但走 coc3/cmpp-manage 明文接口、靠 phone 头鉴权，不抽奖。默认不进 all。
         "name": "COC 幸运三日签 (dev.coc.10086.cn)",
         "dir": BASE / "configs",
-        "script": BASE / "cmcc_coc.py",
+        "script": script_path("cmcc_coc.py"),
         "id_field": "phone",
     },
     "cut": {
@@ -398,7 +398,7 @@ PLATFORMS = {
         # 凭证是独立的 cut_bearer_token（BASS H5 Bearer，短寿命）。默认不进 all。
         "name": "福建砍价助力 (wap.fj.10086.cn)",
         "dir": BASE / "configs_fj",
-        "script": BASE / "cmcc_cut.py",
+        "script": script_path("cmcc_cut.py"),
         "id_field": "phone",
     },
     "fjclock": {
@@ -406,7 +406,7 @@ PLATFORMS = {
         # （fj_clock_bearer_token 没配时回落到 cut_bearer_token）。默认不进 all。
         "name": "福建天天打卡 (wap.fj.10086.cn)",
         "dir": BASE / "configs_fj",
-        "script": BASE / "cmcc_fj_clock.py",
+        "script": script_path("cmcc_fj_clock.py"),
         "id_field": "phone",
     },
 }
@@ -692,7 +692,7 @@ def run_xxl(dry_run: bool, times: int) -> list:
     关卡每次现读 indexInfo.gameLevel（写死关卡会让次数扣了、关卡不动）；
     策略里打开 tasks 时，先做金币任务并把金币换成体力再玩。
     """
-    script = BASE / "cmcc_xiaoxiaole.py"
+    script = script_path("cmcc_xiaoxiaole.py")
     d = BASE / "configs_fj"
     results = []
     if not script.exists():
@@ -762,7 +762,7 @@ def seckill_timeout(at: str = "") -> int:
 
 def run_seckill(dry_run: bool, at: str = "") -> list:
     """跑签到有礼「每周秒杀」：每个 configs 配置一个号，等到 12:00 自动抢。"""
-    script = BASE / "cmcc_seckill.py"
+    script = script_path("cmcc_seckill.py")
     d = BASE / "configs"
     results = []
     if not script.exists():
@@ -797,7 +797,7 @@ def run_seckill(dry_run: bool, at: str = "") -> list:
 
 def run_voucher(dry_run: bool) -> list:
     """领券中心：按券的开放时间领未领过的免费券。"""
-    script = BASE / "cmcc_voucher.py"
+    script = script_path("cmcc_voucher.py")
     confs = sorted((BASE / "configs").glob("*.json"))
     results = []
     if not script.exists() or not confs:
@@ -822,7 +822,7 @@ def run_voucher(dry_run: bool) -> list:
 
 def run_wed(dry_run: bool) -> list:
     """周三充值日：查询/完成拼图任务、抽奖并领取已集齐奖励。"""
-    script = BASE / "cmcc_wed.py"
+    script = script_path("cmcc_wed.py")
     confs = sorted((BASE / "configs").glob("*.json"))
     results = []
     if not script.exists() or not confs:
@@ -855,7 +855,7 @@ def run_xunbao(dry_run: bool, tasks: bool = False,
     if not confs:
         print("环闽寻宝：没有福建账号，跳过。")
         return []
-    script = BASE / "cmcc_xunbao.py"
+    script = script_path("cmcc_xunbao.py")
     if not script.is_file():
         print("环闽寻宝：缺少 cmcc_xunbao.py。")
         return [("xunbao", "环闽寻宝", False, 0)]
@@ -921,7 +921,7 @@ def run_luck(dry_run: bool, tasks: bool = True) -> list:
     if not confs:
         print("优惠专区抽奖：没有福建账号，跳过。")
         return []
-    script = BASE / "cmcc_luck.py"
+    script = script_path("cmcc_luck.py")
     if not script.is_file():
         print("优惠专区抽奖：缺少 cmcc_luck.py。")
         return [("luck", "优惠专区", False, 0)]
@@ -1276,4 +1276,9 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    if len(sys.argv) > 1 and sys.argv[1] == "--scheduler-cli":
+        del sys.argv[1]
+        from cmcc_platform.scheduler import _cli
+        _cli()
+    else:
+        sys.exit(main())

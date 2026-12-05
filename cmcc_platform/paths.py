@@ -17,7 +17,7 @@ def data_dir():
     legacy = code_dir()
     if sys.platform == "win32":
         return legacy
-    if any((legacy / name).exists() for name in ("gui_data", "configs", "configs_fj", "configs_bass", "configs_luck")):
+    if not (sys.platform == "darwin" and getattr(sys, "frozen", False)) and any((legacy / name).exists() for name in ("gui_data", "configs", "configs_fj", "configs_bass", "configs_luck")):
         return legacy
     if sys.platform == "darwin":
         return Path.home() / "Library" / "Application Support" / "中国移动自动签到"

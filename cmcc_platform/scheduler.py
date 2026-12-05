@@ -1,13 +1,17 @@
 """OS scheduling adapters. All task identifiers are selected from a fixed catalogue."""
 import abc
 import json
+import os
+import sys
+import shutil
+from cmcc_platform.paths import data_dir
 import plistlib
 import re
 import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from .process import NO_WINDOW
+from cmcc_platform.process import NO_WINDOW
 
 REPEAT_DAYS = 3650
 
@@ -129,9 +133,9 @@ class WindowsScheduler(Scheduler):
 
 
 # These argument lists correspond to the project's three Windows batch launchers.
-def task_arguments(kind, python, base):
+def task_arguments(kind, python, base, data=None):
     base = Path(base)
-    log = base / 'logs'
+    log = Path(data or base) / 'logs'
     tasks = {
         'morning': [python, str(base / 'run_all.py'), '--xxl', '--xxl-times', '5', '--games', '--doumi', '--voucher', '--wed', '--seckill', '--seckill-at', '11:59:50', '--log', str(log / 'morning.log')],
         'daily': [python, str(base / 'run_all.py'), '--daily-only', '--log', str(log / 'daily_reward.log')],
@@ -139,7 +143,10 @@ def task_arguments(kind, python, base):
     }
     if kind not in tasks:
         raise ValueError('未知任务类型')
-    return tasks[kind]
+    args = tasks[kind]
+    if getattr(sys, 'frozen', False):
+        args = [sys.executable, '--run-script', args[1]] + args[2:]
+    return args
 
 
 def _daily_minutes(trigger, t):
@@ -152,7 +159,7 @@ def _daily_minutes(trigger, t):
 def launchd_plist(label, argv, base, trigger, t):
     if not valid_hhmm(t):
         raise ValueError('invalid time')
-    result = {'Label': label, 'ProgramArguments': list(argv), 'WorkingDirectory': str(base)}
+    result = {'Label': label, 'ProgramArguments': list(argv), 'WorkingDirectory': str(base), 'StandardOutPath': str(Path(base) / 'logs' / (label + '.out.log')), 'StandardErrorPath': str(Path(base) / 'logs' / (label + '.err.log')), 'EnvironmentVariables': {'CMCC_DATA_DIR': str(base)}}
     if trigger == 'daily':
         hour, minute = map(int, t.split(':'))
         result['StartCalendarInterval'] = {'Hour': hour, 'Minute': minute}
@@ -172,12 +179,12 @@ def _unit_quote(value):
 def systemd_units(argv, base, trigger, t):
     if not valid_hhmm(t):
         raise ValueError('invalid time')
-    service = '[Unit]\nDescription=CMCC scheduled task\n[Service]\nType=oneshot\nWorkingDirectory=' + _unit_quote(base) + '\nExecStart=' + ' '.join(map(_unit_quote, argv)) + '\n'
+    service = '[Unit]\nDescription=CMCC scheduled task\n[Service]\nType=oneshot\nTimeoutStartSec=12h\nWorkingDirectory=' + _unit_quote(base) + '\nEnvironment=' + _unit_quote('CMCC_DATA_DIR=' + str(base)) + '\nExecStart=' + ' '.join(map(_unit_quote, argv)) + '\n'
     if trigger == 'daily':
         hour, minute = map(int, t.split(':'))
         timing = f'OnCalendar=*-*-* {hour:02d}:{minute:02d}:00\nPersistent=true\n'
     else:
-        timing = ''.join(f'OnCalendar=*-*-* {minute // 60:02d}:{minute % 60:02d}:00\n' for minute in _daily_minutes(trigger, t)) + 'Persistent=true\n'
+        timing = ''.join(f'OnCalendar=*-*-* {minute // 60:02d}:{minute % 60:02d}:00\n' for minute in _daily_minutes(trigger, t)) + 'Persistent=false\n'
     timer = '[Unit]\nDescription=CMCC schedule\n[Timer]\n' + timing + '[Install]\nWantedBy=timers.target\n'
     return service, timer
 
@@ -193,7 +200,7 @@ class UnixScheduler(Scheduler):
 
     def _args(self, kind, time):
         _check(self.definitions, kind, time)
-        return task_arguments(kind, self.python, self.base)
+        return task_arguments(kind, self.python or shutil.which('python3') or 'python3', self.base, data_dir())
 
     def query(self):
         result = []
@@ -217,9 +224,9 @@ class LaunchdScheduler(UnixScheduler):
         args = self._args(kind, time)
         path = self._path(kind)
         self.directory.mkdir(parents=True, exist_ok=True)
-        (self.base / 'logs').mkdir(parents=True, exist_ok=True)
+        (data_dir() / 'logs').mkdir(parents=True, exist_ok=True)
         trigger = self.definitions[kind][2]
-        content = launchd_plist(self._name(kind), args, self.base, trigger, time if trigger == 'daily' else sched_start(time))
+        content = launchd_plist(self._name(kind), args, data_dir(), trigger, time if trigger == 'daily' else sched_start(time))
         if path.exists():
             subprocess.run(['launchctl', 'bootout', 'gui/' + str(__import__('os').getuid()), str(path)], capture_output=True)
         path.write_bytes(content)
@@ -228,7 +235,7 @@ class LaunchdScheduler(UnixScheduler):
     def unregister(self, kind):
         path = self._path(kind)
         if path.exists():
-            subprocess.run(['launchctl', 'bootout', 'gui/' + str(__import__('os').getuid()), str(path)], check=True)
+            subprocess.run(['launchctl', 'bootout', 'gui/' + str(__import__('os').getuid()), str(path)], capture_output=True)
             path.unlink()
 
     def _query_one(self, kind):
@@ -239,14 +246,17 @@ class LaunchdScheduler(UnixScheduler):
             data = plistlib.load(f)
         p = subprocess.run(['launchctl', 'print', 'gui/' + str(__import__('os').getuid()) + '/' + self._name(kind)], capture_output=True)
         at = data.get('StartCalendarInterval', {})
-        t = f"{at['Hour']:02d}:{at['Minute']:02d}" if at else ''
-        return {'state': 'Ready' if p.returncode == 0 else 'Disabled', 'at': t, 'next': '', 'last': '', 'code': None}
+        at = at[0] if isinstance(at, list) and at else at
+        t = f"{at['Hour']:02d}:{at['Minute']:02d}" if isinstance(at, dict) and 'Hour' in at and 'Minute' in at else ''
+        output = p.stdout.decode('utf-8', errors='replace') if isinstance(p.stdout, bytes) else (p.stdout if isinstance(p.stdout, str) else '')
+        match = re.search(r'^\s*last exit code = (-?\d+)', output, re.MULTILINE)
+        return {'state': 'Ready' if p.returncode == 0 else 'Disabled', 'at': t, 'next': None, 'last': None, 'code': int(match.group(1)) if match else None}
 
 
 class SystemdScheduler(UnixScheduler):
     @property
     def directory(self):
-        return Path.home() / '.config' / 'systemd' / 'user'
+        return Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config').expanduser() / 'systemd' / 'user'
 
     def _path(self, kind, suffix):
         return self.directory / (self._name(kind) + suffix)
@@ -254,9 +264,9 @@ class SystemdScheduler(UnixScheduler):
     def register(self, kind, time):
         args = self._args(kind, time)
         trigger = self.definitions[kind][2]
-        service, timer = systemd_units(args, self.base, trigger, time if trigger == 'daily' else sched_start(time))
+        service, timer = systemd_units(args, data_dir(), trigger, time if trigger == 'daily' else sched_start(time))
         self.directory.mkdir(parents=True, exist_ok=True)
-        (self.base / 'logs').mkdir(parents=True, exist_ok=True)
+        (data_dir() / 'logs').mkdir(parents=True, exist_ok=True)
         self._path(kind, '.service').write_text(service, encoding='utf-8')
         self._path(kind, '.timer').write_text(timer, encoding='utf-8')
         subprocess.run(['systemctl', '--user', 'daemon-reload'], check=True)
@@ -278,7 +288,23 @@ class SystemdScheduler(UnixScheduler):
         if not path.exists():
             return None
         p = subprocess.run(['systemctl', '--user', 'is-active', self._name(kind) + '.timer'], capture_output=True, text=True)
-        return {'state': 'Ready' if p.returncode == 0 else 'Disabled', 'at': '', 'next': '', 'last': '', 'code': None}
+        def properties(unit, names):
+            try:
+                result = subprocess.run(['systemctl', '--user', 'show', unit] + ['--property=' + n for n in names], capture_output=True, text=True, timeout=12)
+                if result.returncode != 0:
+                    return {}
+                if not isinstance(result.stdout, str):
+                    return {}
+                return dict(line.split('=', 1) for line in result.stdout.splitlines() if '=' in line)
+            except (OSError, subprocess.SubprocessError):
+                return {}
+        timer = properties(self._name(kind) + '.timer', ['NextElapseUSecRealtime', 'LastTriggerUSec'])
+        service = properties(self._name(kind) + '.service', ['ExecMainStatus', 'ExecMainStartTimestamp'])
+        def value(v):
+            return None if not v or v in ('n/a', '0') else v
+        raw_code = service.get('ExecMainStatus')
+        code = int(raw_code) if value(service.get('ExecMainStartTimestamp')) and raw_code and raw_code.lstrip('-').isdigit() else None
+        return {'state': 'Ready' if p.returncode == 0 else 'Disabled', 'at': '', 'next': value(timer.get('NextElapseUSecRealtime')), 'last': value(timer.get('LastTriggerUSec')), 'code': code}
 
 
 def _cli():
@@ -294,7 +320,7 @@ def _cli():
         'daily': ('MobileDailyReward', 'run_daily_reward.bat', 'hourly', ''),
         'mail': ('MobileMailWatch', 'run_mail_watch.bat', '10m', ''),
     }
-    from . import current
+    from cmcc_platform import current
     scheduler = current(definitions, args.base, args.python)
     plan = json.loads(args.plan)
     if args.operation == 'query':
