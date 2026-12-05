@@ -1073,7 +1073,13 @@ def _act_refresh_status(body, accts):
 
 
 def _act_run_all(body, accts):
+    import features
     plat = body.get("platform", "all")
+    feature = "flipcard" if plat == "zhangzhou" else plat
+    if features.is_wip(feature) and not features.is_enabled(feature):
+        return {"ok": False, "err": "该功能开发中，请通过 CMCC_ENABLE_WIP 启用"}
+    if plat == "all" and body.get("luck") and not features.is_enabled("luck"):
+        return {"ok": False, "err": "优惠专区抽奖开发中，请通过 CMCC_ENABLE_WIP=luck 启用"}
     cmd = py("run_all.py", "--platform", plat)
     if body.get("dry"):
         cmd.append("--dry-run")
@@ -1192,6 +1198,9 @@ def _act_bass_probe(body, accts):
 
 
 def _act_luck_run(body, accts):
+    import features
+    if not features.is_enabled("luck"):
+        return {"ok": False, "err": "优惠专区抽奖开发中，请通过 CMCC_ENABLE_WIP=luck 启用"}
     cmd = py("cmcc_luck.py")
     if body.get("har"):
         hf = safe_project_path(body["har"])
@@ -1769,6 +1778,7 @@ def _stats_for(st: dict, plat: str, key: str, shared_keys: set) -> dict:
 
 
 def build_state():
+    import features
     st = load_stats()
     accts = scan_accounts()
     env_ok, env_msg = preflight()
@@ -1790,6 +1800,7 @@ def build_state():
         enriched.append(item)
         g["plats"][a["plat"]] = item
     return {
+        "wip_features": [{"id": "zhangzhou" if key == "flipcard" else key, **features.WIP_FEATURES[key], "enabled": features.is_enabled(key)} for key in ("coclucky", "cut", "fjclock", "coc", "qqt", "satisfaction", "flipcard")],
         "version": VERSION,
         "accounts": list(phones.values()),
         "raw_accounts": enriched,
