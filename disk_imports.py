@@ -20,6 +20,7 @@
 import importlib.util
 import sys
 from pathlib import Path
+from cmcc_platform.paths import code_dir
 
 __all__ = ["install", "is_active"]
 
@@ -55,7 +56,7 @@ def install(base=None):
         return None
 
     if base is None:
-        base = Path(sys.executable).resolve().parent
+        base = code_dir()
     base = Path(base)
     if not base.is_dir():
         return None
