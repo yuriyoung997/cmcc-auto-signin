@@ -53,6 +53,28 @@
 
 ---
 
+## 多平台支持
+
+> 结论只写已做过的验证：**Windows 已在本机验证，其余平台均未真机验证**（CI 通过不等于真机运行过），发布时按 Beta 标注。
+
+| 平台 | 运行形态 | 打包 / 分发 | 状态 |
+| --- | --- | --- | --- |
+| Windows x64 | 桌面窗口（pywebview）+ 本机 Web 控制台 + 计划任务 | `签到领福利.exe` / 便携 zip | **已验证** |
+| macOS arm64 | `.app` 桌面窗口 + 控制台 + launchd | `.app` / DMG（ad-hoc 签名） | 未真机验证 |
+| macOS x86_64 | 同上 | 同上 | 未真机验证 |
+| Linux x64 | 无头 Web 控制台（`headless.py`）+ systemd 用户定时器 | PyInstaller onedir `.tar.gz` | 未真机验证 |
+| Linux arm64 | 同上 | 同上 | 未真机验证 |
+| Docker（linux/amd64、linux/arm64） | 容器内无头控制台 + 内置调度循环 | 多架构镜像 / `docker-compose.yml` | 未真机验证 |
+| Web 控制台（浏览器） | 访问 `dashboard.py` 提供的 HTTP 界面 | 随各平台产物 | 本机回环（Windows）已验证；远程 token 模式仅单测 |
+| Android | 后续阶段，尚未开始 | — | 计划中 |
+| iOS | 不支持，也没有计划 | — | — |
+
+平台实现集中在 `cmcc_platform/` 适配层，业务脚本不直接出现 OS 专属调用；契约见
+[CONTRIBUTING_PLATFORM.md](docs/CONTRIBUTING_PLATFORM.md)。
+
+各平台安装、运行与验证清单见 [docs/README_PLATFORMS.md](docs/README_PLATFORMS.md)；[macOS](docs/platform/macos.md) · [Linux](docs/platform/linux.md) · [Docker](docs/platform/docker.md) · [发布流程](docs/release/RELEASING.md)。
+控制台默认只监听 127.0.0.1；非回环监听必须启用 token 认证，否则拒绝启动。
+
 ## 快速开始
 
 > **开箱即用（推荐）**：普通用户可直接前往仓库右侧 **Releases** 下载最新的 `cmcc-auto-signin-v*-win64.zip`，解压后双击 `签到领福利.exe` 即可使用（无需安装 Python；仅注册 Windows 计划任务时需安装 Python 3.9+）。
