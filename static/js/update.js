@@ -9,6 +9,10 @@ let _updateInfo=null;
 
 function _autoUpdateOn(){try{return localStorage.getItem(UPDATE_AUTO_KEY)!=='0';}catch(_){return true;}}
 function _skippedVersion(){try{return localStorage.getItem(UPDATE_SKIP_KEY)||'';}catch(_){return '';}}
+// 系统开启「减少动态效果」时不做平滑滚动（与 CSS 的 prefers-reduced-motion 保持一致）
+function _scrollBehavior(){
+  try{return window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth';}catch(_){return 'smooth';}
+}
 
 function _badgeNormal(v){
   const b=$('verBadge'), STATE=store.state;if(!b)return;
@@ -34,7 +38,7 @@ export function gotoAbout(){
   try{hooks.navTo('settings');}catch(_){}
   setTimeout(()=>{
     const p=$('panelSetAbout');
-    if(p&&p.scrollIntoView)p.scrollIntoView({behavior:'smooth',block:'center'});
+    if(p&&p.scrollIntoView)p.scrollIntoView({behavior:_scrollBehavior(),block:'center'});
     if(!_updateInfo)checkUpdate(false);   // 进到关于页顺手静默查一次
   },60);
 }
