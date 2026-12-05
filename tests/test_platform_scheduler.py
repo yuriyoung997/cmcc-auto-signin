@@ -110,3 +110,51 @@ def test_unix_units_use_data_logs_and_no_repeated_catchup(tmp_path, monkeypatch)
     assert plist['StandardOutPath'].endswith('cmcc.mail.out.log')
     assert plist['StandardErrorPath'].endswith('cmcc.mail.err.log')
 
+
+
+def test_frozen_scheduler_uses_existing_dispatcher(monkeypatch):
+    monkeypatch.setattr(dashboard.sys, 'frozen', True, raising=False)
+    monkeypatch.setattr(dashboard, '_pythonw', lambda: '')
+    monkeypatch.setattr(dashboard, 'IS_WIN', False)
+    monkeypatch.setattr(dashboard, '_start', lambda label, cmd, **kw: {'ok': True, 'cmd': cmd})
+    result = dashboard._act_sched_reg({'kind': 'mail', 'time': '00:00'}, [])
+    assert result['ok']
+    assert result['cmd'][1] == '--run-script'
+    assert result['cmd'][2].endswith('run_all.py')
+    assert result['cmd'][3:5] == ['--scheduler-cli', 'register']
+
+
+def test_launchd_bootout_failure_does_not_interrupt(tmp_path, monkeypatch):
+    scheduler = LaunchdScheduler(dashboard.SCHED_DEF, tmp_path, 'python3')
+    monkeypatch.setattr(LaunchdScheduler, 'directory', property(lambda self: tmp_path))
+    monkeypatch.setattr('os.getuid', lambda: 1000, raising=False)
+    for kind in dashboard.SCHED_DEF:
+        scheduler._path(kind).write_text('x')
+    with mock.patch('subprocess.run', return_value=mock.Mock(returncode=1)):
+        scheduler.unregister_all()
+    assert not list(tmp_path.glob('*.plist'))
+
+
+def test_systemd_query_parses_runtime_properties(tmp_path, monkeypatch):
+    scheduler = SystemdScheduler(dashboard.SCHED_DEF, tmp_path, 'python3')
+    monkeypatch.setattr(SystemdScheduler, 'directory', property(lambda self: tmp_path))
+    scheduler._path('mail', '.timer').write_text('timer')
+    def run(cmd, **kwargs):
+        if 'is-active' in cmd:
+            return mock.Mock(returncode=0)
+        if 'cmcc.mail.timer' in cmd:
+            return mock.Mock(returncode=0, stdout='NextElapseUSecRealtime=tomorrow\nLastTriggerUSec=today\n')
+        return mock.Mock(returncode=0, stdout='ExecMainStatus=3\nExecMainStartTimestamp=today\n')
+    monkeypatch.setattr('subprocess.run', run)
+    state = scheduler._query_one('mail')
+    assert (state['next'], state['last'], state['code']) == ('tomorrow', 'today', 3)
+
+
+def test_launchd_query_parses_exit_code(tmp_path, monkeypatch):
+    scheduler = LaunchdScheduler(dashboard.SCHED_DEF, tmp_path, 'python3')
+    monkeypatch.setattr(LaunchdScheduler, 'directory', property(lambda self: tmp_path))
+    monkeypatch.setattr('os.getuid', lambda: 1000, raising=False)
+    scheduler._path('morning').write_bytes(launchd_plist('cmcc.morning', ['python'], tmp_path, 'daily', '06:00'))
+    monkeypatch.setattr('subprocess.run', lambda *args, **kwargs: mock.Mock(returncode=0, stdout=b'last exit code = 7\n'))
+    state = scheduler._query_one('morning')
+    assert (state['next'], state['last'], state['code']) == (None, None, 7)

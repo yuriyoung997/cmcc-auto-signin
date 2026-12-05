@@ -4,14 +4,14 @@ import json
 import os
 import sys
 import shutil
-from .paths import data_dir
+from cmcc_platform.paths import data_dir
 import plistlib
 import re
 import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from .process import NO_WINDOW
+from cmcc_platform.process import NO_WINDOW
 
 REPEAT_DAYS = 3650
 
@@ -159,7 +159,7 @@ def _daily_minutes(trigger, t):
 def launchd_plist(label, argv, base, trigger, t):
     if not valid_hhmm(t):
         raise ValueError('invalid time')
-    result = {'Label': label, 'ProgramArguments': list(argv), 'WorkingDirectory': str(base), 'StandardOutPath': str(Path(base) / 'logs' / (label + '.out.log')), 'StandardErrorPath': str(Path(base) / 'logs' / (label + '.err.log'))}
+    result = {'Label': label, 'ProgramArguments': list(argv), 'WorkingDirectory': str(base), 'StandardOutPath': str(Path(base) / 'logs' / (label + '.out.log')), 'StandardErrorPath': str(Path(base) / 'logs' / (label + '.err.log')), 'EnvironmentVariables': {'CMCC_DATA_DIR': str(base)}}
     if trigger == 'daily':
         hour, minute = map(int, t.split(':'))
         result['StartCalendarInterval'] = {'Hour': hour, 'Minute': minute}
@@ -179,7 +179,7 @@ def _unit_quote(value):
 def systemd_units(argv, base, trigger, t):
     if not valid_hhmm(t):
         raise ValueError('invalid time')
-    service = '[Unit]\nDescription=CMCC scheduled task\n[Service]\nType=oneshot\nTimeoutStartSec=12h\nWorkingDirectory=' + _unit_quote(base) + '\nExecStart=' + ' '.join(map(_unit_quote, argv)) + '\n'
+    service = '[Unit]\nDescription=CMCC scheduled task\n[Service]\nType=oneshot\nTimeoutStartSec=12h\nWorkingDirectory=' + _unit_quote(base) + '\nEnvironment=' + _unit_quote('CMCC_DATA_DIR=' + str(base)) + '\nExecStart=' + ' '.join(map(_unit_quote, argv)) + '\n'
     if trigger == 'daily':
         hour, minute = map(int, t.split(':'))
         timing = f'OnCalendar=*-*-* {hour:02d}:{minute:02d}:00\nPersistent=true\n'
@@ -248,7 +248,9 @@ class LaunchdScheduler(UnixScheduler):
         at = data.get('StartCalendarInterval', {})
         at = at[0] if isinstance(at, list) and at else at
         t = f"{at['Hour']:02d}:{at['Minute']:02d}" if isinstance(at, dict) and 'Hour' in at and 'Minute' in at else ''
-        return {'state': 'Ready' if p.returncode == 0 else 'Disabled', 'at': t, 'next': '', 'last': '', 'code': None}
+        output = p.stdout.decode('utf-8', errors='replace') if isinstance(p.stdout, bytes) else (p.stdout if isinstance(p.stdout, str) else '')
+        match = re.search(r'^\s*last exit code = (-?\d+)', output, re.MULTILINE)
+        return {'state': 'Ready' if p.returncode == 0 else 'Disabled', 'at': t, 'next': None, 'last': None, 'code': int(match.group(1)) if match else None}
 
 
 class SystemdScheduler(UnixScheduler):
@@ -286,7 +288,23 @@ class SystemdScheduler(UnixScheduler):
         if not path.exists():
             return None
         p = subprocess.run(['systemctl', '--user', 'is-active', self._name(kind) + '.timer'], capture_output=True, text=True)
-        return {'state': 'Ready' if p.returncode == 0 else 'Disabled', 'at': '', 'next': '', 'last': '', 'code': None}
+        def properties(unit, names):
+            try:
+                result = subprocess.run(['systemctl', '--user', 'show', unit] + ['--property=' + n for n in names], capture_output=True, text=True, timeout=12)
+                if result.returncode != 0:
+                    return {}
+                if not isinstance(result.stdout, str):
+                    return {}
+                return dict(line.split('=', 1) for line in result.stdout.splitlines() if '=' in line)
+            except (OSError, subprocess.SubprocessError):
+                return {}
+        timer = properties(self._name(kind) + '.timer', ['NextElapseUSecRealtime', 'LastTriggerUSec'])
+        service = properties(self._name(kind) + '.service', ['ExecMainStatus', 'ExecMainStartTimestamp'])
+        def value(v):
+            return None if not v or v in ('n/a', '0') else v
+        raw_code = service.get('ExecMainStatus')
+        code = int(raw_code) if value(service.get('ExecMainStartTimestamp')) and raw_code and raw_code.lstrip('-').isdigit() else None
+        return {'state': 'Ready' if p.returncode == 0 else 'Disabled', 'at': '', 'next': value(timer.get('NextElapseUSecRealtime')), 'last': value(timer.get('LastTriggerUSec')), 'code': code}
 
 
 def _cli():
@@ -302,7 +320,7 @@ def _cli():
         'daily': ('MobileDailyReward', 'run_daily_reward.bat', 'hourly', ''),
         'mail': ('MobileMailWatch', 'run_mail_watch.bat', '10m', ''),
     }
-    from . import current
+    from cmcc_platform import current
     scheduler = current(definitions, args.base, args.python)
     plan = json.loads(args.plan)
     if args.operation == 'query':

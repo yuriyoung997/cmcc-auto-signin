@@ -44,6 +44,7 @@ from common import (PLAT_STATS_FIELDS, VERSION, _swallow, assert_safe_url, atomi
                     pushplus_token_ok, save_global_settings, save_policy,
                     seed_platform_stats, stats_key, swallowed_diagnostics, update_json)
 import webauth
+from cmcc_platform.paths import data_dir as platform_data_dir
 
 # PyInstaller 冻结后 __file__ 指向临时解压目录，BASE 改用 exe 所在目录（项目根）
 if getattr(sys, "frozen", False):
@@ -52,8 +53,12 @@ else:
     BASE = Path(__file__).resolve().parent
 
 
+def _data_root() -> Path:
+    return BASE if sys.platform == "win32" and not os.environ.get("CMCC_DATA_DIR") else platform_data_dir()
+
+
 def _data_dir() -> Path:
-    return Path(os.environ.get("CMCC_DASHBOARD_DATA") or BASE / "gui_data")
+    return Path(os.environ.get("CMCC_DASHBOARD_DATA") or _data_root() / "gui_data")
 
 
 # 估算口径：一次人工签到（开App/切号/点任务/领奖励）约 5 分钟，自动化跑一轮即节省该时间
@@ -352,8 +357,8 @@ def scan_accounts():
     """
     out = []
     gs = load_global_settings() or {}
-    for plat, d, field in (("qwhdhub", BASE / "configs", "app_token"),
-                           ("BASS", BASE / "configs_fj", "bearer_token")):
+    for plat, d, field in (("qwhdhub", _data_root() / "configs", "app_token"),
+                           ("BASS", _data_root() / "configs_fj", "bearer_token")):
         if not d.exists():
             continue
         for f in sorted(d.glob("*.json")):
@@ -361,7 +366,7 @@ def scan_accounts():
             tok = str(cfg.get(field) or "")
             state = "empty" if (not tok or "<" in tok) else "filled"
             # 只报「有没有配推送」，不把 Bark 地址 / SendKey 本身吐给页面
-            out.append({"key": f.stem, "plat": plat, "file": str(f.relative_to(BASE)),
+            out.append({"key": f.stem, "plat": plat, "file": str(f.relative_to(_data_root())),
                         "phone": str(cfg.get("phone") or ""), "token_state": state,
                         "account_type": "global" if cfg.get("account_type") == "global" else "normal",
                         "has_bark": bool(str(gs.get("bark_url") or cfg.get("bark_url") or "").strip()),
@@ -648,7 +653,7 @@ class TaskRunner:
         """跑一条命令并把输出推进日志；返回退出码。"""
         self.push("$ " + (" ".join(map(str, cmd)) if isinstance(cmd, list) else str(cmd)))
         try:
-            self.proc = subprocess.Popen(cmd, cwd=str(BASE), shell=shell,
+            self.proc = subprocess.Popen(cmd, cwd=str(_data_root()), shell=shell,
                                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                          creationflags=NO_WINDOW)
             for raw in iter(self.proc.stdout.readline, b""):
@@ -719,7 +724,7 @@ class TaskRunner:
         return True
 
 
-_data_dir().mkdir(exist_ok=True)
+_data_dir().mkdir(parents=True, exist_ok=True)
 # run_all 子进程为了写 stats 会 import 本模块：此时不能碰 console.log
 # （TaskRunner 启动会读入并重写它，会跟 GUI 进程的追加互相覆盖）。
 RUNNER = TaskRunner(None if os.environ.get("CMCC_NO_RUNNER_PERSIST") else _data_dir() / "console.log")
@@ -757,8 +762,8 @@ def safe_conf_path(rel):
     if (not name.endswith(".json") or name.startswith(".")
             or not re.fullmatch(r"[A-Za-z0-9_\-.]+", name)):
         return None
-    f = (BASE / parts[0] / name).resolve()
-    root = (BASE / parts[0]).resolve()
+    f = (_data_root() / parts[0] / name).resolve()
+    root = (_data_root() / parts[0]).resolve()
     return f if root in f.parents else None
 
 
@@ -798,7 +803,7 @@ def _new_account(plat: str, name, phone, account_type="normal") -> dict:
     if name.startswith(".") or not re.fullmatch(r"[A-Za-z0-9_\-.]+\.json", name):
         return {"ok": False, "err": "文件名只能用字母、数字、_ - ."}
     sub = "configs" if plat == "qwhdhub" else "configs_fj"
-    f = BASE / sub / name
+    f = _data_root() / sub / name
     if f.exists():
         return {"ok": False, "err": f"已存在同名配置 {sub}/{name}"}
     if plat == "qwhdhub":
@@ -811,7 +816,7 @@ def _new_account(plat: str, name, phone, account_type="normal") -> dict:
     if account_type not in ("normal", "global"):
         return {"ok": False, "err": "账号类型无效"}
     cfg["account_type"] = account_type
-    f.parent.mkdir(exist_ok=True)
+    f.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_json(f, cfg, indent=2)
     return {"ok": True, "msg": f"已新建 {sub}/{name}，再导入 HAR 填入凭证即可"}
 
@@ -834,7 +839,7 @@ def act_refresh_status() -> dict:
             continue
         # scan_accounts 的 token_state 只有 empty/filled，过期要看 known_dead
         # （今日死号记录）或 stats 里的 token_qwhd/token_bass。
-        if known_dead(BASE / a["file"]) or (load_stats().get(skey) or {}).get(field) == "expired":
+        if known_dead(_data_root() / a["file"]) or (load_stats().get(skey) or {}).get(field) == "expired":
             # 已过期的号不跑只读检查：必然失败，还会把整批任务标红。
             # 导入新 HAR 后 har_import._mark_verified 会立刻把状态改回 ok，
             # 下次刷新自然就会带上它，不会漏掉恢复的号。
@@ -963,7 +968,7 @@ def read_task_log(name: str, tail: int = 200):
         tail = max(1, min(1000, int(tail)))
     except Exception:
         tail = 200
-    f = BASE / "logs" / name
+    f = _data_root() / "logs" / name
     if not f.is_file():
         return {"name": name, "lines": [], "missing": True}
     try:
@@ -1006,8 +1011,14 @@ def _valid_hhmm(t: str) -> bool:
 
 
 def _unix_sched_command(operation, plan=None, python=None):
-    py = python or _pythonw()
-    return [py, '-m', 'cmcc_platform.scheduler', operation, '--base', str(BASE),
+    py = python or _pythonw() or (sys.executable if getattr(sys, "frozen", False) else "python3")
+    if getattr(sys, "frozen", False):
+        from common import script_path
+        prefix = [sys.executable, "--run-script", str(script_path("run_all.py")), "--scheduler-cli"]
+    else:
+        from common import script_path
+        prefix = [py, str(script_path('run_all.py')), '--scheduler-cli']
+    return prefix + [operation, '--base', str(BASE),
             '--python', py, '--plan', json.dumps(plan or [], ensure_ascii=False)]
 
 
@@ -1078,12 +1089,13 @@ def _act_run_all(body, accts):
     feature = "flipcard" if plat == "zhangzhou" else plat
     if features.is_wip(feature) and not features.is_enabled(feature):
         return {"ok": False, "err": "该功能开发中，请通过 CMCC_ENABLE_WIP 启用"}
-    if plat == "all" and body.get("luck") and not features.is_enabled("luck"):
-        return {"ok": False, "err": "优惠专区抽奖开发中，请通过 CMCC_ENABLE_WIP=luck 启用"}
+    if plat in ("satisfaction", "zhangzhou"):
+        return {"ok": False, "err": "该功能尚未接入平台批量运行入口"}
+    skip_luck = plat == "all" and body.get("luck") and not features.is_enabled("luck")
     cmd = py("run_all.py", "--platform", plat)
     if body.get("dry"):
         cmd.append("--dry-run")
-    luck = plat == "all" and bool(body.get("luck"))
+    luck = plat == "all" and bool(body.get("luck")) and not skip_luck
     # 消消乐跟大转盘不互斥：run_all 里两者本就是独立判断（770-774），
     # 寻宝还会按本轮真做过的事同时上报「参与转盘」「参与消消乐」两个加骰任务。
     xxl = plat == "all" and bool(body.get("xxl"))
@@ -1130,7 +1142,10 @@ def _act_run_all(body, accts):
                               "，含AI豆任务" if tasks else "",
                               "，含AI豆苗" if doumi else "",
                               "，含秒杀" if body.get("seckill") else "")
-    return _start(label, cmd)
+    result = _start(label, cmd)
+    if skip_luck and result.get("ok"):
+        result["msg"] = "优惠专区抽奖开发中，已跳过；可通过 CMCC_ENABLE_WIP=luck 启用"
+    return result
 
 
 def _act_voucher_run(body, accts):
@@ -1430,7 +1445,7 @@ def _act_account_delete(body, accts):
     # 5) 全国签到专属的旁路状态：jwt 缓存 / 「需要新 HAR」名单。
     #    福建（BASS）配置不产生这些文件，且同尾号的全国账号可能还在，只在删全国账号时清。
     if plat == "qwhdhub":
-        for extra in (BASE / f".cmcc_jwt_cache_{key}.json",):
+        for extra in (_data_root() / f".cmcc_jwt_cache_{key}.json",):
             try:
                 extra.unlink(missing_ok=True)
             except OSError as e:
@@ -1602,7 +1617,9 @@ def _act_sched_reg(body, accts):
     # 隐藏启动：无窗口 pythonw + run_hidden.py，避免任务跑起来时闪黑窗口
     pyw = _pythonw()
     if not pyw:
-        return {"ok": False, "err": _NO_PYW_ERR}
+        if IS_WIN:
+            return {"ok": False, "err": _NO_PYW_ERR}
+        pyw = sys.executable if getattr(sys, "frozen", False) else "python3"
     launcher = str(BASE / "run_hidden.py")
     kind = body.get("kind", "sign")
     t = str(body.get("time") or "11:45").strip()
@@ -1625,7 +1642,9 @@ def _act_sched_apply_all(body, accts):
     # 比在界面上点多次快，也不用逐个等状态刷新。
     pyw = _pythonw()
     if not pyw:
-        return {"ok": False, "err": _NO_PYW_ERR}
+        if IS_WIN:
+            return {"ok": False, "err": _NO_PYW_ERR}
+        pyw = sys.executable if getattr(sys, "frozen", False) else "python3"
     launcher = str(BASE / "run_hidden.py")
     plan = body.get("plan") or [[k, t] for k, t in SCHED_PLAN]
     if not isinstance(plan, list) or not plan:
@@ -1807,7 +1826,7 @@ def build_state():
         "stats": st,
         "eff": efficiency(),
         "task": {"running": RUNNER.running, "label": RUNNER.label},
-        "bass_files": [str(f.relative_to(BASE)) for f in sorted((BASE / "configs_fj").glob("*.json"))] if (BASE / "configs_fj").exists() else [],
+        "bass_files": [str(f.relative_to(_data_root())) for f in sorted((_data_root() / "configs_fj").glob("*.json"))] if (_data_root() / "configs_fj").exists() else [],
         "flowbank": _load_json_safe(_data_dir() / "flowbank_state.json"),
         "daily": _load_json_safe(_data_dir() / "daily_state.json"),
         "luck": _load_json_safe(_data_dir() / "luck_state.json"),

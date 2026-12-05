@@ -91,6 +91,7 @@ class LaunchdPlistTest(unittest.TestCase):
             base = tmp / "app"
             base.mkdir()
             agents = tmp / "LaunchAgents"
+            data_root = tmp / "data"
             scheduler = LaunchdScheduler(
                 {"mail": ("MobileMailWatch", "run_mail_watch.bat", "10m", "")},
                 base,
@@ -100,6 +101,7 @@ class LaunchdPlistTest(unittest.TestCase):
                 LaunchdScheduler, "directory",
                 new_callable=mock.PropertyMock, return_value=agents,
             ), mock.patch("subprocess.run") as run, \
+               mock.patch("cmcc_platform.scheduler.data_dir", return_value=data_root), \
                mock.patch("os.getuid", create=True, return_value=501):
                 scheduler.register("mail", "00:00")
 
@@ -107,10 +109,10 @@ class LaunchdPlistTest(unittest.TestCase):
             self.assertEqual(data["Label"], "cmcc.mail")
             self.assertEqual(data["ProgramArguments"][0], "/usr/bin/python3")
             self.assertIn(str(base / "mail_watch.py"), data["ProgramArguments"])
-            self.assertIn(str(base / "logs" / "mail_watch.log"), data["ProgramArguments"])
-            self.assertEqual(data["WorkingDirectory"], str(base))
+            self.assertIn(str(data_root / "logs" / "mail_watch.log"), data["ProgramArguments"])
+            self.assertEqual(data["WorkingDirectory"], str(data_root))
             self.assertEqual(len(data["StartCalendarInterval"]), 144)
-            self.assertTrue((base / "logs").is_dir())
+            self.assertTrue((data_root / "logs").is_dir())
             self.assertEqual(
                 run.call_args.args[0][:3], ["launchctl", "bootstrap", "gui/501"]
             )
@@ -182,3 +184,11 @@ class MacosFailDialogTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_macos_desktop_state_dir_respects_data_override(tmp_path, monkeypatch):
+    import app_desktop
+    monkeypatch.setattr(app_desktop.sys, 'platform', 'darwin')
+    monkeypatch.setattr(app_desktop.sys, 'frozen', True, raising=False)
+    monkeypatch.setenv('CMCC_DATA_DIR', str(tmp_path / 'custom'))
+    assert app_desktop._state_dir() == tmp_path / 'custom' / 'gui_data'
