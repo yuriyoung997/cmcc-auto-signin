@@ -114,12 +114,32 @@ class DockerRunner:
 
     def _stop_children(self):
         for proc in self.children:
+            self._signal(proc, "terminate")
             try:
-                proc.terminate()
                 proc.wait(timeout=5)
             except Exception:
-                proc.kill()
+                self._signal(proc, "kill")
+                try:
+                    proc.wait(timeout=5)
+                except Exception:
+                    pass
         self.children.clear()
+
+    @staticmethod
+    def _signal(proc, name):
+        """向整个进程组发信号（子进程在独立会话中），失败则退回直接子进程。"""
+        if os.name != "nt":
+            try:
+                import signal
+                sig = signal.SIGTERM if name == "terminate" else signal.SIGKILL
+                os.killpg(os.getpgid(proc.pid), sig)
+                return
+            except Exception:
+                pass
+        try:
+            getattr(proc, name)()
+        except Exception:
+            pass
 
 
 def _plan_value(text):

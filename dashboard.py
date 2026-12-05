@@ -2354,6 +2354,8 @@ def make_server(host=DEFAULT_HOST, port=None, auth=None):
     远程绑定时端口写在 Host 白名单里，顺延会让白名单失效，所以只试一次。
     """
     port = PORT if port is None else int(port)
+    if not _is_loopback(host) and not (auth and auth.remote and auth.token):
+        return None, "非回环地址必须启用 token 认证，拒绝启动。"
     if _is_loopback(host):
         candidates = range(port, port + 11)
         exhausted = f"端口 {port}~{port + 10} 均被占用，请关闭占用程序后重试。"
