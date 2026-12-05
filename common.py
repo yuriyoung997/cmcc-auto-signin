@@ -29,7 +29,7 @@ from urllib.parse import urlsplit
 import requests
 
 
-from cmcc_platform.paths import data_dir
+from cmcc_platform.paths import data_dir, code_dir
 
 
 def app_base() -> Path:
@@ -750,7 +750,7 @@ RUN_SCRIPT_FLAG = "--run-script"
 def script_path(name) -> Path:
     """脚本位置：优先 exe/项目同目录，其次打包内的解包目录。"""
     name = str(name)
-    cands = [BASE / name]
+    cands = [code_dir() / name]
     mp = getattr(sys, "_MEIPASS", "")
     if mp:
         cands.append(Path(mp) / name)
