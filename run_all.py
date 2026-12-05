@@ -822,6 +822,9 @@ def run_voucher(dry_run: bool) -> list:
 
 def run_wed(dry_run: bool) -> list:
     """周三充值日：查询/完成拼图任务、抽奖并领取已集齐奖励。"""
+    from features import blocked
+    if blocked("wed"):
+        return []
     script = script_path("cmcc_wed.py")
     confs = sorted((BASE / "configs").glob("*.json"))
     results = []

@@ -357,10 +357,13 @@ def test_remote_binding_requires_token(monkeypatch):
 # 5) WIP 门控不触碰周三充值日 / 晨间一站式
 # ======================================================================
 
-def test_wip_gate_does_not_touch_wednesday_recharge(monkeypatch):
+def test_wednesday_recharge_is_wip_gated(monkeypatch):
+    """周三充值日尚未真机验证，按用户决定归入开发中（CMCC_ENABLE_WIP=wed 可开启）。"""
     monkeypatch.delenv("CMCC_ENABLE_WIP", raising=False)
-    assert "wed" not in features.WIP_FEATURES
-    assert features.is_wip("wed") is False
+    assert features.is_wip("wed") is True
+    assert features.blocked("wed") is True
+    assert run_all.run_wed(True) == []
+    monkeypatch.setenv("CMCC_ENABLE_WIP", "wed")
     assert features.blocked("wed") is False
     assert "wed" not in run_all.PLATFORMS
 
@@ -370,7 +373,7 @@ def test_wip_gate_does_not_touch_wednesday_recharge(monkeypatch):
     assert "--seckill" in args
 
 
-def test_wednesday_only_still_runs_without_wip_opt_in(monkeypatch):
+def test_wednesday_only_dispatches_run_wed(monkeypatch):
     monkeypatch.delenv("CMCC_ENABLE_WIP", raising=False)
     called = []
     monkeypatch.setattr(run_all, "run_wed",
