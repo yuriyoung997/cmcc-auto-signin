@@ -1,0 +1,22 @@
+# AGENTS.md — 多平台升级统一开发规范
+
+## 目标
+统一 Python 核心 + pywebview + 原生 HTML/CSS/JS，多平台运行：Windows x64、macOS arm64/x86_64、Linux x64/arm64、Docker、Web 控制台；Android 为后续阶段，不做 iOS。不换框架、不全量重写。
+
+## 架构契约
+- 业务逻辑（cmcc_*.py、run_all.py、common.py）不得直接出现 OS 专属调用（powershell/schtasks/msvcrt/creationflags/pythonw/.exe）；一律走 `cmcc_platform/` 适配层：
+  - `scheduler.py`：`Scheduler` 接口（query/register/unregister/unregister_all），实现 Windows(schtasks/PowerShell，保持现有行为)、macOS(launchd)、Linux(systemd --user / cron 兜底)、Docker(内置循环)。
+  - `process.py`：无窗口子进程、解释器定位、优雅退出。
+  - `paths.py`：数据目录（Windows 保持 exe/源码目录，旧数据原地兼容；macOS ~/Library/Application Support；Linux XDG；环境变量 `CMCC_DATA_DIR` 覆盖）。
+- `cmcc_platform/__init__.py` 只放 docstring 与 `current()` 工厂，其余模块各由负责人独占。
+- 控制台默认只监听 127.0.0.1。非回环绑定必须启用 token 认证（`webauth.py`），无认证拒绝启动。
+- Windows 行为零回退；现有配置/凭证/统计数据格式不变。
+
+## 工作规则
+1. 每个 Agent 独立 worktree + 分支，只改任务书列出的文件范围，不扩大范围。
+2. 不提交到 main；完成后汇报：变更摘要、测试结果、已知问题、commit id。
+3. 不删除/削弱有效测试与安全校验；公共接口变更同步更新测试与本文件。
+4. 禁止提交真实手机号、Token、Cookie、HAR、账号配置、邮箱授权码；CI 不跑真实签到。
+5. 未在真机验证的平台功能须在 docs 中标记「未真机验证」，CI 通过不等于验证。
+6. 基线：`python -m pytest -q` 710 passed, 1 skipped；最低 Python 3.9。
+7. 涉及认证/安全边界的变更须经 Codex 审查。

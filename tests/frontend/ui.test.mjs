@@ -120,6 +120,7 @@ function makeSampleState() {
       by_plat: {},
       by_day_plat: {},
       fee_day: {},
+      fee_day_plat: {},
       recent,
       recent_total: 10,
     },
