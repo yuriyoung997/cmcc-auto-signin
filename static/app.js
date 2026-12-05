@@ -16,7 +16,7 @@ import {
   updSched, refreshSched, applyAllSched, unregAllSched, regSched, unregSched,
   openLog, toggleModalErr, copyModalLog, renderPolicy, feedAllToggle, savePolicy,
   renderSettings, saveSettings, mailProvider, saveMail, gotoSettings, afterHar, initHarDrop,
-  importHar, initDirtyForms, hasDirtyForm,
+  importHar, importHarPaste, initDirtyForms, hasDirtyForm,
 } from './js/ops.js';
 import {
   getCap, copyCapBox, runBass, runBassProbe, runLuck, runXunbao, pickStage, initManualBass,
@@ -217,6 +217,7 @@ const CLICK_ACTIONS={
   'delete-account':(el)=>deleteAccount(el.dataset.file),
   'clear-notify':(el)=>cf('清除该账号的推送配置？',()=>clearNotify(el.dataset.file)),
   'import-har':()=>importHar(),
+  'import-har-paste':()=>importHarPaste(),
   'har-scan':(el)=>act({action:'har_import',...(el.dataset.latest?{latest:1}:{})},afterHar),
   'bass-tab':(el)=>setBassTab(el.dataset.bt),
   'run-luck':(el)=>runLuck(el.dataset.mode),
