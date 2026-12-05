@@ -11,7 +11,7 @@
 - Docker：新增多架构 Dockerfile（linux/amd64、linux/arm64）与 compose（`dashboard` 无头控制台 + `scheduler` 内置调度），非 root 运行、带健康检查、`/data` 持久化，端口只发布到宿主机回环。**未真机验证**（未在真实 NAS / arm64 设备上运行）。
 - macOS：新增 `.app` / DMG 打包脚本、ad-hoc 签名与 launchd 适配。**未真机验证**（无 Mac 实机，仅 CI 构建期检查）。
 - Linux：新增 `headless.py` 无头入口、PyInstaller onedir 打包、systemd 与 desktop 示例。**未真机验证**（仅静态检查与 Windows 上的纯 Python 单测）。
-- CI：单测矩阵扩展为 5 个 runner（Windows、Linux x64、Linux arm64、macOS arm64、macOS x86_64）× Python 3.9/3.12；桌面入口导入自检跳过无头 Linux。发布流水线仍只产出 Windows x64，多平台产物与统一校验和尚未接入。
+- CI：单测矩阵扩展为 5 个 runner（Windows、Linux x64、Linux arm64、macOS arm64、macOS x86_64）× Python 3.9/3.12；桌面入口导入自检跳过无头 Linux。发布流水线（release.yml）产出 Windows x64、macOS arm64/x86_64、Linux x64/arm64 与 Docker 多架构，并生成 SHA256SUMS；默认不自动发布，需 environment 人工审批；macOS/Linux/Docker 为 Beta（未真机验证）。
 
 ## v1.5.4 (2026-12-03)
 
