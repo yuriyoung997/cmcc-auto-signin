@@ -45,8 +45,9 @@
 | 福建砍价 / 互助 | `cmcc_cut.py`：`recharge/every` 砍价与助力，需账号已有可砍卡券；Bearer 需抓包获取 | 话费 / 流量券 |
 | 领券中心 | `cmcc_voucher.py`：按券的开放时间领未领的免费券（话费券、流量券、活动券），重复领自动跳过 | 话费券 / 流量券（需先导入新鲜 HAR） |
 | 全国评价送流量 | `cmcc_satisfaction.py`：满意度2026（集团渠道）点引导 → 评分 → 抽完赠送机会，中奖自动入账 | 2GB 流量日包 / 话费券（需 BASS Bearer） |
+| 漳州专属翻卡 | `cmcc_zhangzhou.py`：山海漳州·感恩四季（`flipcard/1026091528`）查机会 → `lotterySafely` 抽奖，中奖自动入账；仅限漳州移动号 | 5GB 流量包 |
 
-> **登录态寿命**：所有链路的根是 `app_token`（`JSESSIONID=…`），约 30~46 分钟过期，目前**没有找到续期接口**，每个号需在有效期内重新抓包导入后再跑；福建 Bearer（`pageInit` 的 `sso.token`）无法由 `app_token` 换出，需单独抓。周三充值日里的「7日打卡」由 `cmcc_wed.py` 负责（`signFinishTask` 上报首个待做打卡任务并回读），与 COC `dailyLoginEvent` 不是同一个活动。
+> **登录态寿命**：所有链路的根是 `app_token`（`JSESSIONID=…`），寿命是服务端单次签发的随机值（实测 10 分钟 ~ 11 小时不等）。**目前没有可用的自动续期接口**：2026-12-04 复测缓存 jwt 与新鲜 app_token 两条路都返回「APP登录状态已过期」，`nguac/model/sso/jsession` 的 `authCode` 只用于灵犀 AI 聊天，不是续期口子。每个号需在有效期内重新抓包导入后再跑；福建 Bearer（`pageInit` 的 `sso.token`）无法由 `app_token` 换出，需单独抓。周三充值日里的「7日打卡」由 `cmcc_wed.py` 负责（`signFinishTask` 上报首个待做打卡任务并回读），与 COC `dailyLoginEvent` 不是同一个活动。
 
 > 日常只需双击 `签到领福利.exe`，其余章节用于排障与进阶配置。
 
@@ -185,7 +186,7 @@ dist\签到领福利.exe → 复制到项目根目录
 
 > **为什么精简**：探测类任务（票据寿命 / JWT 保活）只探状态、探到过期也没有动作，已随探测脚本一并移除；`MobileSessionRefresh`/`MobileSignIn`/`MobileSeckill`/`MobileGames`/`MobileVoucher` 原本拆成 5 个任务，但一张票能覆盖 11:40→12:00 的全部流程，秒杀脚本自身会等到点，合并成一个 `MobileMorning` 即可。**DailyReward 必须保留**：BASS 三档奖励间隔 60 分钟，单次只能领一档，且 BASS 票据按天有效不存在过期问题。
 
-> **每天只需抓一次包**：qwhdhub 的 `app_token` 寿命为服务端单次签发的随机属性（实测 10 分钟 ~ 11 小时不等），jwt 链可自动续期。**11:30~11:40 抓包 → 立即发到监控邮箱**，`MobileMailWatch` 每 10 分钟扫描并自动导入；`MobileMorning` 11:40 启动，用同一张票跑完签到 → 消消乐 → 拓展 → 豆苗 → 领券 → 周三充值日 → 秒杀。票据从在 App 内抓包那一刻起算，久放不发等于白抓。若中途过期导致部分失败，你补一张新 HAR 后 MailWatch 会自动补跑一次。BASS（福建）使用 Bearer token，按天有效，无需每天抓包。
+> **每天抓一次包**：qwhdhub 的 `app_token` 寿命为服务端单次签发的随机属性（实测 10 分钟 ~ 11 小时不等）；jwt 链曾可自动续期，但 **2026-12-04 复测已失效**（见下文「为什么没有会话保活任务」），现在按票的有效期及时补抓。**11:30~11:40 抓包 → 立即发到监控邮箱**，`MobileMailWatch` 每 10 分钟扫描并自动导入；`MobileMorning` 11:40 启动，用同一张票跑完签到 → 消消乐 → 拓展 → 豆苗 → 领券 → 周三充值日 → 秒杀。票据从在 App 内抓包那一刻起算，久放不发等于白抓。若中途过期导致部分失败，你补一张新 HAR 后 MailWatch 会自动补跑一次。BASS（福建）使用 Bearer token，按天有效，无需每天抓包。
 
 > **无黑窗口运行**：所有计划任务均通过 `pythonw.exe` + `run_hidden.py` 启动 bat，子进程带 `CREATE_NO_WINDOW`，桌面不会弹出控制台窗口。
 
@@ -204,7 +205,9 @@ dist\签到领福利.exe → 复制到项目根目录
 | `jwtToken` + 伪造的 token | FAILED　APP登录状态已过期 |
 | `jwtToken` + 真实 `app_token` | **SUCCESS** |
 
-**2026-12-01 复测结论已变**：服务端现在接受只带 `jwtToken`（`token` 留空）的登录。4 个全国账号当天实测全部「jwt 续期成功（未使用 app_token）」，凭证链龄 1.7 ~ 11.5 天，即 jwt 链**可自动续期**，只要每天至少跑一次就不会断；`app_token` 本身仍只有数小时寿命，仅豆米（AI豆）等少数接口依赖它。下表是 11-20 当年的对照实验，仅供参考，服务端策略可能再变，续期失败时脚本会自动回落到 app_token 引导登录。过期检测交给 `MobileMailWatch` + 失败推送，补票由收到新 HAR 后自动补跑完成；只有电脑可能整天不开机时，才需要自行加 `run_all.py --keepalive` 的计划任务。
+**2026-12-01 曾复测「可续」**：服务端当时接受只带 `jwtToken`（`token` 留空）的登录，4 个全国账号当天全部续期成功（凭证链龄 1.7 ~ 11.5 天）。
+
+**2026-12-04 复测结论又失效**：`cmcc_sign.exchange_session` 用缓存 jwt（`use_jwt_cache=True`）和抓包里新鲜的 `JSESSIONID=…; ticketID=…` 两条路都返回 `appTokenLogin 失败: FAILED APP登录状态已过期`。另外 `nguac/model/sso/jsession` 的 `authCode` 经抓包追踪只作为 `authToken` 头用于灵犀 AI 聊天，与 qwhd 会话无关，**不是续期口子**。当前结论：**没有可用的自动续期，qwhdhub 仍需定期重新抓包更新**。服务端策略可能再变，续期失败时脚本会自动回落到 app_token 引导登录；过期检测交给 `MobileMailWatch` + 失败推送，补票由收到新 HAR 后自动补跑完成。下表是 11-20 当年的对照实验，仅供参考。
 
 ### 命令行管理与注册
 
@@ -484,7 +487,8 @@ python pull_token_phone.py --save     # Android Termux
 
 ## 已知限制
 
-- qwhdhub 的 `app_token` 本质为中国移动 App 主站会话 Cookie，寿命随机（10 分钟 ~ 11 小时不等），`jwtToken` 无法单独续期，仍需定期抓包。
+- qwhdhub 的 `app_token` 本质为中国移动 App 主站会话 Cookie，寿命随机（10 分钟 ~ 11 小时不等），`jwtToken` 无法单独续期（2026-12-04 复测），仍需定期抓包。
+- 活动会话 `QWHD_SESSION_TOKEN` 标称 `Max-Age=1800`（30 分钟），但响应每次重发同一个值、服务端 TTL 实测长于 30 分钟（22:22 签发、22:54 仍可用）；不要仅按 30 分钟判断它已过期。
 - BASS 是目前最稳定的凭证（实测存活 ≥20.6 小时），目前仅适配福建站（`wap.fj.10086.cn`）。
 - 打包成 onefile exe 后，所有数据路径统一通过 `common.app_base()` 指向 exe 所在目录（避免写入 `_MEIxxxx` 临时目录导致重启丢失）。
 - BASS 签到在凌晨返回 `1502 未到可签到时间` 属正常；每日奖励三档间隔 60 分钟，未启用 `MobileDailyReward` 只能领到第一档；自动喂养需等三档领齐（约 3 小时）后统一执行。

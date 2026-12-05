@@ -180,6 +180,8 @@ class TestLedger(unittest.TestCase):
         today = datetime.now().strftime("%Y-%m-%d")
         self.assertEqual(v["by_day_plat"]["1234"]["BASS"][today], 8192.0)
         self.assertNotIn("qwhdhub", v["by_day_plat"]["1234"], "全国卡的 7 天图不该画福建的流量")
+        self.assertEqual(v["fee_day_plat"]["1234"]["qwhdhub"][today], 1.0)
+        self.assertNotIn("BASS", v["fee_day_plat"]["1234"], "全国卡的 7 天图不该画福建的话费")
 
     def test_platform_mapping(self):
         self.assertEqual(D.award_platform("每日签到"), "qwhdhub")

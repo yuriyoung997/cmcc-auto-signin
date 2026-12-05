@@ -1835,6 +1835,7 @@ def _awards_view(limit=40) -> dict:
     # 不然两张卡显示同一个数字，看着像拿了两份。
     by_plat = {}          # 尾号 → {qwhdhub|BASS: {flow_mb, fee_count, fee_yuan}}
     by_day_plat = {}      # 尾号 → {qwhdhub|BASS: {日期: MB}}
+    fee_day_plat = {}     # 尾号 → {qwhdhub|BASS: {日期: 话费券面额}}（给卡片 7 天图用）
     fee_day = {}          # 日期 → 当天拿到的无门槛话费券张数（给「本月已得话费」画迷你趋势）
     for r in recs:
         if (not str(r.get("at", "")).startswith(month)
@@ -1862,6 +1863,8 @@ def _awards_view(limit=40) -> dict:
             bp["fee_yuan"] = round(bp["fee_yuan"] + yuan, 2)
             d = str(r.get("at", ""))[:10]
             fee_day[d] = fee_day.get(d, 0) + 1
+            dp = fee_day_plat.setdefault(tail, {}).setdefault(plat, {})
+            dp[d] = round(dp.get(d, 0) + yuan, 2)
         if not b["last"]:
             b["last"] = r.get("name") or ""
 
@@ -1872,6 +1875,7 @@ def _awards_view(limit=40) -> dict:
             "today": agg(today), "month": agg(month),
             "by_account": by, "by_day": by_day, "fee_day": fee_day,
             "by_plat": by_plat, "by_day_plat": by_day_plat,
+            "fee_day_plat": fee_day_plat,
             # 历史累计：话费券张数 + 合计面额（只算无门槛可直接兑换的）
             "fee_total": len(usable_fee),
             "fee_yuan_total": round(sum(float(r.get("yuan") or 0) for r in usable_fee), 2),

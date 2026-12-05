@@ -8,6 +8,7 @@ import json
 import sys
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
@@ -83,7 +84,8 @@ class MockSessionTest(unittest.TestCase):
         return s
 
     def test_already_signed_skips_clockin(self):
-        s = self._session(["20261203"], ["20261203"])
+        today = datetime.now().strftime("%Y%m%d")
+        s = self._session([today], [today])
         with mock.patch.object(C, "make_session", return_value=s), \
              mock.patch.object(C, "clock_in") as ci:
             got = C.run({}, user_token="t", phone="13800001234")
@@ -92,7 +94,8 @@ class MockSessionTest(unittest.TestCase):
         self.assertFalse(got["clockin_done"])
 
     def test_unsigned_calls_clockin_once_then_verifies(self):
-        s = self._session([], ["20261203"])
+        today = datetime.now().strftime("%Y%m%d")
+        s = self._session([], [today])
         with mock.patch.object(C, "make_session", return_value=s), \
              mock.patch.object(C, "clock_in") as ci, \
              mock.patch.object(C.time, "sleep"):
@@ -100,7 +103,7 @@ class MockSessionTest(unittest.TestCase):
         ci.assert_called_once()
         self.assertTrue(got["today_signed"])
         self.assertTrue(got["clockin_done"])
-        self.assertEqual(got["days_after"], ["20261203"])
+        self.assertEqual(got["days_after"], [today])
 
     def test_dry_run_does_not_clockin(self):
         s = self._session([], [])

@@ -150,21 +150,26 @@ export function renderKpiAndCards(){
       const tail=(a.phone||'').slice(-4);
       const awP=((aw.by_plat||{})[tail]||{})[plat]||{};
       const awD=((aw.by_day_plat||{})[tail]||{})[plat]||{};
+      const awFD=((aw.fee_day_plat||{})[tail]||{})[plat]||{};
       Object.keys(awD).forEach(d=>{
         const row=hmap[d]||{date:d,flow_mb:0,tasks:0,feeds:0};
         row.flow_mb=Math.max(row.flow_mb||0,awD[d]||0);
         hmap[d]=row;});
+      Object.keys(awFD).forEach(d=>{
+        const row=hmap[d]||{date:d,flow_mb:0,tasks:0,feeds:0};
+        row.fee_yuan=Math.max(row.fee_yuan||0,awFD[d]||0);
+        hmap[d]=row;});
       const hist=last7(hmap);
-      const hasData=hist.some(h=>(h.flow_mb||0)>0||(h.tasks||0)>0);
+      const hasData=hist.some(h=>(h.flow_mb||0)>0||(h.fee_yuan||0)>0);
       const maxF=Math.max(1,...hist.map(h=>h.flow_mb||0));
       const bars=hist.map(h=>{
-        const f=h.flow_mb||0, tk=h.tasks||0;
-        const hgt=f>0?Math.max(10,(f/maxF)*100):(tk>0?45:0);
+        const f=h.flow_mb||0, fee=h.fee_yuan||0;
+        const hgt=f>0?Math.max(10,(f/maxF)*100):(fee>0?45:0);
         const parts=[];
         if(f)parts.push(f+'MB');
-        if(tk)parts.push(tk+'任务');
+        if(fee)parts.push('¥'+fy(fee));
         const tip=`${h.date.slice(5)} · ${parts.length?parts.join(' · '):'无记录'}`;
-        const cls=(f>0||tk>0)?'bar':'bar off';
+        const cls=(f>0||fee>0)?'bar':'bar off';
         return html`<div class="${cls}" tabindex="0" aria-label="${tip}" style="height:${hgt}%"><span class="tip">${tip}</span></div>`;
       });
       const dates=hist.map(h=>html`<span>${h.date.slice(8)}</span>`);
@@ -174,9 +179,9 @@ export function renderKpiAndCards(){
           <span class="stamp" title="这些数字是上次运行脚本时记下的，不是实时值">数据截至 ${s.last_run||'从未运行'}</span></div>
         <div class="stats">
           ${isQ?html`
-          <div class="stat"><div class="k">本月已得</div><div class="v">${awFmt(Math.max(s.flow_mb_month||0,awP.flow_mb||0))}<small class="sum">${awP.fee_count?`¥${fy(awP.fee_yuan)} · ${awP.fee_count} 张券`:'签到 / 秒杀'}</small></div></div>
+          <div class="stat"><div class="k">本月已得</div><div class="v">${awFmt(Math.max(s.flow_mb_month||0,awP.flow_mb||0))}<small class="sum">签到 / 秒杀</small></div></div>
+          <div class="stat"><div class="k">本月话费</div><div class="v">¥${fy(awP.fee_yuan||0)}<small class="sum">${awP.fee_count||0} 张无门槛券</small></div></div>
           <div class="stat"><div class="k">连签天数</div><div class="v">${fmtNum(s.sign_days)}</div></div>
-          <div class="stat"><div class="k">本月任务</div><div class="v">${s.tasks_month||0}<small class="sum">累计 ${s.tasks_done_total||0}</small></div></div>
           <div class="stat"><div class="k">最近奖品</div><div class="v wrap">${s.last_reward||'—'}</div></div>`
           :html`
           <div class="stat"><div class="k">本月已得</div><div class="v">${awFmt(awP.flow_mb||0)}<small class="sum">${awP.fee_count?`¥${fy(awP.fee_yuan)} · ${awP.fee_count} 张券`:'养成 / 转盘 / 寻宝'}</small></div></div>
@@ -193,7 +198,7 @@ export function renderKpiAndCards(){
             <button type="button" class="btn sm" data-act="bass-card-run" data-key="${a.key}" data-dry="1">只读检查</button>
             <button type="button" class="btn sm" data-act="bass-card-run" data-key="${a.key}" data-claim="1" data-roll="1">领奖+骰子</button>`}
         </div>
-        ${hist.length&&hasData?html`<div class="hist"><div class="t">近 7 天记录（流量 / 任务）</div><div class="bars">${bars}</div><div class="bardates">${dates}</div></div>`:html`<div class="hist"><div class="t">近 7 天</div><div class="empty">暂无记录</div></div>`}
+        ${hist.length&&hasData?html`<div class="hist"><div class="t">近 7 天记录（流量 / 话费）</div><div class="bars">${bars}</div><div class="bardates">${dates}</div></div>`:html`<div class="hist"><div class="t">近 7 天</div><div class="empty">暂无记录</div></div>`}
       </div>`;
     });
     const totalP=platEntries.length;
