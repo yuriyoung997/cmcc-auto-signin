@@ -84,7 +84,7 @@ export function deleteAccount(file){
 export function openNewAccount(){
   clearModalErr();
   openModal('新建账号',html`
-    <div class="infobox">先建一份空配置，再导入抓包文件，凭证会自动填进去。文件名默认用手机号尾号，方便认。只有「全球通」账号会运行全球通任务，普通账号一律不跑。</div>
+    <div class="infobox">先建一份空配置，再导入抓包文件，凭证会自动填进去。文件名默认用手机号尾号，方便认。账号类型只决定它属不属于全球通：普通账号一律不跑全球通任务，全球通任务入口本身还在开发中，暂时不能执行。</div>
     <div class="frow"><label for="naPlat">平台</label>
       <select class="inp inp-md" id="naPlat">
         <option value="qwhdhub">全国签到（签到领流量）</option>
