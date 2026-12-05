@@ -400,7 +400,8 @@ def _assert_writable():
     """
     if not getattr(sys, "frozen", False):
         return
-    want = Path(sys.executable).resolve().parent
+    from cmcc_platform.paths import data_dir
+    want = data_dir().resolve()
     got = BASE.resolve()
     if got != want:
         raise RuntimeError(

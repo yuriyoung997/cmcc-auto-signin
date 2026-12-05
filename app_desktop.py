@@ -5,13 +5,18 @@ pywebview 原生窗口 + 内置本地服务，双击即用，无浏览器痕迹�
 打包:  见 build_exe.bat
 
 窗口起不来时（缺 WebView2 运行时等）自动回退到默认浏览器，服务保持常驻，
-不再出现"双击闪一下就没"的情况；异常会写进 gui_data/startup.log。
+不再出现"双击闪一下就没"的情况；异常会写进 gui_data/startup.log
+（macOS 打包版写进 ~/Library/Application Support/中国移动自动签到/gui_data/startup.log）。
 """
 import os
 import sys
 import time
 import traceback
 from pathlib import Path
+
+# macOS 的 .app 从 DMG/下载目录首次启动时会被 Gatekeeper 移进随机只读路径
+# （App Translocation），写包内 gui_data 会直接失败。状态与日志统一放用户数据目录。
+APP_DATA_NAME = "中国移动自动签到"
 
 
 def _base_dir():
@@ -20,10 +25,23 @@ def _base_dir():
     return Path(__file__).resolve().parent
 
 
+def _state_dir():
+    """运行时状态目录：Windows/源码运行保持 gui_data，macOS 打包版放 Application Support。
+
+    只对 frozen 生效，源码运行（python app_desktop.py）的目录行为完全不变。
+    macOS 下与 common.data_dir() 的约定对齐：数据根目录 + gui_data，
+    这样 dashboard 的 stats/runs 与任务脚本写的 gui_data 是同一份。
+    """
+    if sys.platform == "darwin" and getattr(sys, "frozen", False):
+        from cmcc_platform.paths import data_dir
+        return data_dir() / "gui_data"
+    return _base_dir() / "gui_data"
+
+
 def _log(msg):
     try:
-        d = _base_dir() / "gui_data"
-        d.mkdir(exist_ok=True)
+        d = _state_dir()
+        d.mkdir(parents=True, exist_ok=True)
         with open(d / "startup.log", "a", encoding="utf-8") as f:
             f.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {msg}\n")
     except Exception as exc:
@@ -32,12 +50,23 @@ def _log(msg):
 
 
 def _fail(msg):
-    """无窗口环境下的错误提示（Windows 弹原生对话框，否则打印）"""
+    """无窗口环境下的错误提示（Windows 弹原生对话框，macOS 用 osascript，否则打印）"""
     _log("FAIL: " + msg)
     print(msg)
     try:
-        import ctypes
-        ctypes.windll.user32.MessageBoxW(0, msg, "签到控制台", 0x10)
+        if sys.platform == "win32":
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(0, msg, "签到控制台", 0x10)
+        elif sys.platform == "darwin":
+            # 参数走 argv 而不是拼进 AppleScript，避免把消息内容当脚本执行
+            import subprocess
+            subprocess.run(
+                ["osascript",
+                 "-e", "on run argv",
+                 "-e", "display alert \"签到控制台\" message (item 1 of argv)",
+                 "-e", "end run", msg],
+                capture_output=True, timeout=120,
+            )
     except Exception as exc:
         from common import _swallow
         _swallow("desktop.messagebox", exc)
@@ -106,6 +135,10 @@ def dispatch_run_script() -> bool:
 
 def main():
     _log("启动")
+    # dashboard 在 import 阶段就会 mkdir(gui_data)。macOS 包内的 gui_data 在
+    # translocation 下不可写，启动即崩；用 dashboard 已支持的覆盖变量指到用户目录。
+    if sys.platform == "darwin" and getattr(sys, "frozen", False):
+        os.environ.setdefault("CMCC_DASHBOARD_DATA", str(_state_dir()))
     _disk_first()                        # 必须在 import dashboard 之前
     try:
         import dashboard  # 同目录的 Web 控制台模块

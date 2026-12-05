@@ -29,18 +29,12 @@ from urllib.parse import urlsplit
 import requests
 
 
+from cmcc_platform.paths import data_dir, code_dir
+
+
 def app_base() -> Path:
-    """项目根目录 —— 冻结成 onefile exe 后也必须指向 exe 所在目录。
-
-    冻结时 PyInstaller 把源码解包到临时目录（_MEIxxxx），`__file__` 指向那里。
-    但配置、脚本、日志都在 **exe 旁边** 的项目目录里，
-    如果用 `Path(__file__).parent`，写进去的 configs 会在 exe 关闭后随临时目录一起消失。
-    所以：冻结时用 sys.executable 的目录，源码运行时用 __file__ 的目录。
-    """
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent
-    return Path(__file__).resolve().parent
-
+    """Return the persistent data directory."""
+    return data_dir()
 
 BASE = app_base()
 
@@ -187,7 +181,7 @@ def file_lock(path, timeout=20.0):
         if fh.tell() == 0:
             fh.write(b"0")
             fh.flush()
-        deadline = time.time() + timeout
+        deadline = time.monotonic() + timeout
         while True:
             try:
                 fh.seek(0)
@@ -199,7 +193,7 @@ def file_lock(path, timeout=20.0):
                     fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except OSError:
-                if time.time() >= deadline:
+                if time.monotonic() >= deadline:
                     # 刻意保留隐式异常上下文；改成 raise ... from e / from None
                     # 会改变 __cause__/__context__ 与调用方看到的 traceback。
                     raise TimeoutError(f"等待文件锁超时：{lock_path}")  # noqa: B904
@@ -756,7 +750,7 @@ RUN_SCRIPT_FLAG = "--run-script"
 def script_path(name) -> Path:
     """脚本位置：优先 exe/项目同目录，其次打包内的解包目录。"""
     name = str(name)
-    cands = [BASE / name]
+    cands = [code_dir() / name]
     mp = getattr(sys, "_MEIPASS", "")
     if mp:
         cands.append(Path(mp) / name)

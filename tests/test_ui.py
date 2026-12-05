@@ -401,6 +401,7 @@ class TestHumanFacing(unittest.TestCase):
         self.assertIn("games:platform==='all'", handler)
         self.assertIn("xxl:platform==='all'", handler)
 
+    @mock.patch.dict("os.environ", {"CMCC_ENABLE_WIP": "luck"})
     def test_benefits_action_passes_lottery_and_dry_run_to_batch(self):
         with mock.patch.object(dashboard, "scan_accounts", return_value=[]), \
                 mock.patch.object(dashboard, "_start", return_value={"ok": True}) as start:
@@ -415,6 +416,7 @@ class TestHumanFacing(unittest.TestCase):
         self.assertIn("含消消乐", label)
         self.assertIn("--dry-run", command)
 
+    @mock.patch.dict("os.environ", {"CMCC_ENABLE_WIP": "luck"})
     def test_one_click_games_only_on_all_platforms(self):
         """一键接上拓展活动：全部平台带 --games，单平台不带。
 

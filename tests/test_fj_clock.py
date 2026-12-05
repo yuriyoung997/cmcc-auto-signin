@@ -163,6 +163,7 @@ class BearerTest(unittest.TestCase):
         self.assertIs(F.har_credentials, cut_har)
 
 
+@mock.patch.dict(__import__("os").environ, {"CMCC_ENABLE_WIP": "*"})
 class RunAllTest(unittest.TestCase):
     """批量运行器里的注册项：平台、脚本、账号筛选、只跑打卡。"""
 

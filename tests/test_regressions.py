@@ -140,6 +140,7 @@ class TestProjectDataIsolation(unittest.TestCase):
 # run_all 的参数分发与超时
 # ======================================================================
 
+@mock.patch.dict(__import__("os").environ, {"CMCC_ENABLE_WIP": "*"})
 class TestRunAllRouting(unittest.TestCase):
     def _run(self, argv, policy=None):
         cmds = []
@@ -1556,6 +1557,9 @@ class TestWedPuzzle(unittest.TestCase):
         # configs/ 带凭证、不进仓库，CI 上是空的；给一个临时目录放一份假配置
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        env = mock.patch.dict(os.environ, {"CMCC_ENABLE_WIP": "wed"})
+        env.start()
+        self.addCleanup(env.stop)
         base = Path(tmp.name)
         (base / "configs").mkdir()
         (base / "configs" / "1234.json").write_text('{"phone": "13800001234"}', encoding="utf-8")

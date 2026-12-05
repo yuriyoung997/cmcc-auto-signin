@@ -17,28 +17,34 @@ dashboard.py —— 中国移动自动签到 · 图形控制台（Web 版）
 放置：与 run_all.py 同目录，双击 run_gui.bat 或 python dashboard.py
 """
 
+import argparse
 import contextlib
 import importlib.util
 import io
+import ipaddress
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
 import time
 import webbrowser
 from collections import deque
-from datetime import datetime, timedelta
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import urllib.request
 from urllib.parse import urlparse, parse_qs
+from typing import NamedTuple
 
 from common import (PLAT_STATS_FIELDS, VERSION, _swallow, assert_safe_url, atomic_write_json,
                     child_cmd, known_dead, load_global_settings, load_policy, parse_result,
                     pushplus_token_ok, save_global_settings, save_policy,
                     seed_platform_stats, stats_key, swallowed_diagnostics, update_json)
+import webauth
+from cmcc_platform.paths import data_dir as platform_data_dir
 
 # PyInstaller 冻结后 __file__ 指向临时解压目录，BASE 改用 exe 所在目录（项目根）
 if getattr(sys, "frozen", False):
@@ -47,15 +53,130 @@ else:
     BASE = Path(__file__).resolve().parent
 
 
+def _data_root() -> Path:
+    return BASE if sys.platform == "win32" and not os.environ.get("CMCC_DATA_DIR") else platform_data_dir()
+
+
 def _data_dir() -> Path:
-    return Path(os.environ.get("CMCC_DASHBOARD_DATA") or BASE / "gui_data")
+    return Path(os.environ.get("CMCC_DASHBOARD_DATA") or _data_root() / "gui_data")
 
 
 # 估算口径：一次人工签到（开App/切号/点任务/领奖励）约 5 分钟，自动化跑一轮即节省该时间
 MANUAL_MIN_PER_RUN = 5
 PORT = int(os.environ.get("CMCC_DASH_PORT", "8765"))
 IS_WIN = os.name == "nt"
-NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if IS_WIN else 0
+
+
+# ======================================================================
+# 监听地址与远程访问（默认仍只监听 127.0.0.1，行为与之前一致）
+# ======================================================================
+#
+# 远程/容器部署时允许改绑定地址，但非回环地址必须提供 Bearer token，
+# 且每个请求（含 GET）都要同时通过 Host/Origin 白名单与 token 校验。
+# 白名单必须显式配置，绝不从请求头推导（见 docs/audit/security.md）。
+DEFAULT_HOST = "127.0.0.1"
+TOKEN_ENV = "CMCC_DASH_TOKEN"
+TOKEN_FILE_ENV = "CMCC_DASH_TOKEN_FILE"
+AUTHORITY_ENV = "CMCC_DASH_TRUSTED_AUTHORITIES"
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "[::1]", "::1")
+
+
+class ServerAuth(NamedTuple):
+    """每个服务实例的请求策略：默认仅本机、无 token。"""
+    remote: bool = False
+    token: str = ""
+    authorities: frozenset = frozenset()
+
+
+LOCAL_AUTH = ServerAuth()
+
+
+class ServerConfig(NamedTuple):
+    host: str
+    port: int
+    token: str
+    remote: bool
+    authorities: frozenset
+
+
+def _is_loopback(host: str) -> bool:
+    """判断绑定地址是否为本机回环（与 webauth.bind_policy 口径一致）。"""
+    value = str(host or "").strip()
+    try:
+        return ipaddress.ip_address(value.strip("[]")).is_loopback
+    except ValueError:
+        return value.lower() == "localhost"
+
+
+def load_token(explicit=None, env=None) -> str:
+    """按「显式参数 > 文件 > 环境变量」取 token；只读取，不打印。"""
+    if explicit:
+        return explicit.strip()
+    env = os.environ if env is None else env
+    path = str(env.get(TOKEN_FILE_ENV) or "").strip()
+    if path:
+        try:
+            return Path(path).read_text(encoding="utf-8").strip()
+        except OSError as exc:
+            raise ValueError(f"无法读取 token 文件 {path}：{exc}") from exc
+    return str(env.get(TOKEN_ENV) or "").strip()
+
+
+def default_authorities(host: str, port: int) -> tuple:
+    """远程模式的默认白名单：绑定地址 + 回环地址（含端口）。
+
+    局域网里通过 NAS 域名/IP 访问时，仍要显式追加
+    CMCC_DASH_TRUSTED_AUTHORITIES（如 nas.example:8765），否则拒绝。
+    """
+    allowed = {host, f"{host}:{port}"}
+    for loop in LOOPBACK_HOSTS:
+        allowed.add(loop)
+        allowed.add(f"{loop}:{port}")
+    return tuple(sorted(allowed))
+
+
+def build_server_config(host=DEFAULT_HOST, port=None, token=None,
+                        authorities=None) -> ServerConfig:
+    """校验并构造监听配置；非回环绑定缺 token 时抛 ValueError（拒绝启动）。"""
+    host = (host or DEFAULT_HOST).strip()
+    port = PORT if port is None else int(port)
+    token = load_token() if token is None else str(token).strip()
+    # bind_policy 是唯一的准入判断：远程 + 空 token 直接抛错。
+    webauth.bind_policy(host, token)
+    remote = not _is_loopback(host)
+    if remote:
+        if isinstance(authorities, str):
+            authorities = [x.strip() for x in authorities.split(",") if x.strip()]
+        allowed = tuple(authorities or default_authorities(host, port))
+    else:
+        allowed = ()
+    return ServerConfig(host, port, token, remote, frozenset(allowed))
+
+
+def server_argument_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="中国移动自动签到 · Web 控制台")
+    parser.add_argument("--host", default=os.environ.get("CMCC_DASH_HOST", DEFAULT_HOST),
+                        help="监听地址（默认 127.0.0.1；非回环必须提供 token）")
+    parser.add_argument("--port", type=int,
+                        default=int(os.environ.get("CMCC_DASH_PORT", str(PORT))),
+                        help=f"监听端口（默认 {PORT}）")
+    parser.add_argument("--trusted-authority", dest="authorities", action="append",
+                        metavar="HOST[:PORT]",
+                        help="允许的 Host/Origin 白名单，可重复；也可用环境变量 "
+                             f"{AUTHORITY_ENV}（逗号分隔）")
+    return parser
+
+
+def resolve_server_config(args) -> ServerConfig:
+    authorities = args.authorities
+    if authorities is None:
+        raw = os.environ.get(AUTHORITY_ENV, "")
+        authorities = [x.strip() for x in raw.split(",") if x.strip()]
+    return build_server_config(args.host, args.port, load_token(), authorities)
+
+from cmcc_platform.process import NO_WINDOW, pythonw as platform_pythonw, terminate
+from cmcc_platform import current as current_scheduler
+from cmcc_platform.scheduler import WindowsScheduler, sched_start, valid_hhmm
 
 TODAY = lambda: datetime.now().strftime("%Y-%m-%d")
 
@@ -224,26 +345,7 @@ def load_json(p: Path):
 
 
 def _pythonw() -> str:
-    """无窗口的 Python 解释器（pythonw.exe），找不到返回空串。
-
-    计划任务用它 + run_hidden.py 启动 bat，桌面就不会再闪黑窗口。
-    冻结态下 sys.executable 是 exe 自己，绝不能拿它当解释器——那会让计划任务
-    每 2 分钟弹一次控制台窗口，而 bat 根本没跑。必须去找系统 Python。
-    """
-    if getattr(sys, "frozen", False):
-        import shutil
-        for name in ("pythonw", "python"):
-            exe = shutil.which(name)
-            if not exe:
-                continue
-            if name == "python":
-                cand = Path(exe).with_name("pythonw.exe")
-                if cand.exists():
-                    return str(cand)
-            return exe
-        return ""
-    cand = Path(sys.executable).with_name("pythonw.exe")
-    return str(cand) if cand.exists() else sys.executable
+    return platform_pythonw()
 
 
 def scan_accounts():
@@ -255,8 +357,8 @@ def scan_accounts():
     """
     out = []
     gs = load_global_settings() or {}
-    for plat, d, field in (("qwhdhub", BASE / "configs", "app_token"),
-                           ("BASS", BASE / "configs_fj", "bearer_token")):
+    for plat, d, field in (("qwhdhub", _data_root() / "configs", "app_token"),
+                           ("BASS", _data_root() / "configs_fj", "bearer_token")):
         if not d.exists():
             continue
         for f in sorted(d.glob("*.json")):
@@ -264,7 +366,7 @@ def scan_accounts():
             tok = str(cfg.get(field) or "")
             state = "empty" if (not tok or "<" in tok) else "filled"
             # 只报「有没有配推送」，不把 Bark 地址 / SendKey 本身吐给页面
-            out.append({"key": f.stem, "plat": plat, "file": str(f.relative_to(BASE)),
+            out.append({"key": f.stem, "plat": plat, "file": str(f.relative_to(_data_root())),
                         "phone": str(cfg.get("phone") or ""), "token_state": state,
                         "account_type": "global" if cfg.get("account_type") == "global" else "normal",
                         "has_bark": bool(str(gs.get("bark_url") or cfg.get("bark_url") or "").strip()),
@@ -551,7 +653,7 @@ class TaskRunner:
         """跑一条命令并把输出推进日志；返回退出码。"""
         self.push("$ " + (" ".join(map(str, cmd)) if isinstance(cmd, list) else str(cmd)))
         try:
-            self.proc = subprocess.Popen(cmd, cwd=str(BASE), shell=shell,
+            self.proc = subprocess.Popen(cmd, cwd=str(_data_root()), shell=shell,
                                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                          creationflags=NO_WINDOW)
             for raw in iter(self.proc.stdout.readline, b""):
@@ -616,20 +718,13 @@ class TaskRunner:
         if proc is None:
             return False
         try:
-            if IS_WIN:
-                subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-                               capture_output=True, timeout=15, creationflags=NO_WINDOW)
-            else:
-                proc.kill()
-        except Exception:
-            try:
-                proc.kill()
-            except Exception as e:
-                _swallow("proc.kill", e)
+            terminate(proc, windows=IS_WIN)
+        except Exception as e:
+            _swallow("proc.kill", e)
         return True
 
 
-_data_dir().mkdir(exist_ok=True)
+_data_dir().mkdir(parents=True, exist_ok=True)
 # run_all 子进程为了写 stats 会 import 本模块：此时不能碰 console.log
 # （TaskRunner 启动会读入并重写它，会跟 GUI 进程的追加互相覆盖）。
 RUNNER = TaskRunner(None if os.environ.get("CMCC_NO_RUNNER_PERSIST") else _data_dir() / "console.log")
@@ -667,8 +762,8 @@ def safe_conf_path(rel):
     if (not name.endswith(".json") or name.startswith(".")
             or not re.fullmatch(r"[A-Za-z0-9_\-.]+", name)):
         return None
-    f = (BASE / parts[0] / name).resolve()
-    root = (BASE / parts[0]).resolve()
+    f = (_data_root() / parts[0] / name).resolve()
+    root = (_data_root() / parts[0]).resolve()
     return f if root in f.parents else None
 
 
@@ -708,7 +803,7 @@ def _new_account(plat: str, name, phone, account_type="normal") -> dict:
     if name.startswith(".") or not re.fullmatch(r"[A-Za-z0-9_\-.]+\.json", name):
         return {"ok": False, "err": "文件名只能用字母、数字、_ - ."}
     sub = "configs" if plat == "qwhdhub" else "configs_fj"
-    f = BASE / sub / name
+    f = _data_root() / sub / name
     if f.exists():
         return {"ok": False, "err": f"已存在同名配置 {sub}/{name}"}
     if plat == "qwhdhub":
@@ -721,7 +816,7 @@ def _new_account(plat: str, name, phone, account_type="normal") -> dict:
     if account_type not in ("normal", "global"):
         return {"ok": False, "err": "账号类型无效"}
     cfg["account_type"] = account_type
-    f.parent.mkdir(exist_ok=True)
+    f.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_json(f, cfg, indent=2)
     return {"ok": True, "msg": f"已新建 {sub}/{name}，再导入 HAR 填入凭证即可"}
 
@@ -744,7 +839,7 @@ def act_refresh_status() -> dict:
             continue
         # scan_accounts 的 token_state 只有 empty/filled，过期要看 known_dead
         # （今日死号记录）或 stats 里的 token_qwhd/token_bass。
-        if known_dead(BASE / a["file"]) or (load_stats().get(skey) or {}).get(field) == "expired":
+        if known_dead(_data_root() / a["file"]) or (load_stats().get(skey) or {}).get(field) == "expired":
             # 已过期的号不跑只读检查：必然失败，还会把整批任务标红。
             # 导入新 HAR 后 har_import._mark_verified 会立刻把状态改回 ok，
             # 下次刷新自然就会带上它，不会漏掉恢复的号。
@@ -873,7 +968,7 @@ def read_task_log(name: str, tail: int = 200):
         tail = max(1, min(1000, int(tail)))
     except Exception:
         tail = 200
-    f = BASE / "logs" / name
+    f = _data_root() / "logs" / name
     if not f.is_file():
         return {"name": name, "lines": [], "missing": True}
     try:
@@ -897,59 +992,34 @@ def read_task_log(name: str, tail: int = 200):
 REPEAT_DAYS = 3650
 
 
-def _sched_start(t: str) -> str:
-    """重复型任务的起点：传入时刻若已过，就从现在（+2 分钟）开始。
+def _scheduler(python=None):
+    if IS_WIN:
+        return WindowsScheduler(SCHED_DEF, BASE, python or _pythonw())
+    return current_scheduler(SCHED_DEF, BASE, python or _pythonw())
 
-    StartBoundary 落在过去时，任务计划会把它推到**明天**同一时刻，
-    今天剩下的轮次就全丢了——用户当天看不到任何执行记录，还以为任务没注册。
-    """
-    try:
-        hh, mm = (int(x) for x in str(t).split(":"))
-    except Exception:
-        return t
-    now = datetime.now()
-    at = now.replace(hour=hh % 24, minute=mm % 60, second=0, microsecond=0)
-    if at <= now:
-        at = now + timedelta(minutes=2)
-    return at.strftime("%H:%M")
+
+def _sched_start(t: str) -> str:
+    return sched_start(t)
 
 
 def _sched_ps(kind: str, t: str, pyw: str, launcher: str):
-    """生成单个任务的注册脚本，返回 (任务名, PowerShell 片段)。
-
-    触发器只有两种形态：每天定时，以及「从现在起长期每 N 重复一次」。
-    注意不能用 `$tr.Repetition=` 去改重复——PS 5.1 上该属性不可写，写了等于没设。
-    """
-    name, bat, trig, note = SCHED_DEF[kind]
-    d = str(BASE)
-    if trig == "daily":
-        trg = f"$tr=New-ScheduledTaskTrigger -Daily -At '{t}';"
-    else:
-        # 重复型任务：起点 + 长期 RepetitionDuration。见 REPEAT_DAYS 的说明。
-        start = _sched_start(t)
-        iv = {"hourly": "(New-TimeSpan -Hours 1)",
-              "90m":    "(New-TimeSpan -Minutes 90)",
-              "10m":    "(New-TimeSpan -Minutes 10)"}.get(trig, "(New-TimeSpan -Minutes 2)")
-        trg = (f"$tr=New-ScheduledTaskTrigger -Once -At '{start}' "
-               f"-RepetitionInterval {iv} "
-               f"-RepetitionDuration (New-TimeSpan -Days {REPEAT_DAYS});")
-    ps = (f"$a=New-ScheduledTaskAction -Execute '{pyw}' "
-          f"-Argument '\"{launcher}\" \"{d}\\{bat}\"' -WorkingDirectory '{d}';"
-          + trg +
-          "$s=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries "
-          "-DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew;"
-          f"Register-ScheduledTask -TaskName '{name}' -Action $a -Trigger $tr -Settings $s -Force | Out-Null;"
-          f"Write-Host '{name} 已注册，" + note.format(t=t) + "'")
-    return name, ps
+    return WindowsScheduler(SCHED_DEF, BASE, pyw).register_script(kind, t, launcher, _sched_start)
 
 
 def _valid_hhmm(t: str) -> bool:
-    """校验 HH:MM 时刻：不仅格式为数字:数字，且小时 0~23、分钟 0~59。"""
-    m = re.fullmatch(r"(\d{1,2}):(\d{2})", str(t or "").strip())
-    if not m:
-        return False
-    hh, mm = int(m.group(1)), int(m.group(2))
-    return 0 <= hh <= 23 and 0 <= mm <= 59
+    return valid_hhmm(t)
+
+
+def _unix_sched_command(operation, plan=None, python=None):
+    py = python or _pythonw() or (sys.executable if getattr(sys, "frozen", False) else "python3")
+    if getattr(sys, "frozen", False):
+        from common import script_path
+        prefix = [sys.executable, "--run-script", str(script_path("run_all.py")), "--scheduler-cli"]
+    else:
+        from common import script_path
+        prefix = [py, str(script_path('run_all.py')), '--scheduler-cli']
+    return prefix + [operation, '--base', str(BASE),
+            '--python', py, '--plan', json.dumps(plan or [], ensure_ascii=False)]
 
 
 def _finish_har_import(HI, rep: list, used: int) -> dict:
@@ -1014,11 +1084,18 @@ def _act_refresh_status(body, accts):
 
 
 def _act_run_all(body, accts):
+    import features
     plat = body.get("platform", "all")
+    feature = "flipcard" if plat == "zhangzhou" else plat
+    if features.is_wip(feature) and not features.is_enabled(feature):
+        return {"ok": False, "err": "该功能开发中，请通过 CMCC_ENABLE_WIP 启用"}
+    if plat in ("satisfaction", "zhangzhou"):
+        return {"ok": False, "err": "该功能尚未接入平台批量运行入口"}
+    skip_luck = plat == "all" and body.get("luck") and not features.is_enabled("luck")
     cmd = py("run_all.py", "--platform", plat)
     if body.get("dry"):
         cmd.append("--dry-run")
-    luck = plat == "all" and bool(body.get("luck"))
+    luck = plat == "all" and bool(body.get("luck")) and not skip_luck
     # 消消乐跟大转盘不互斥：run_all 里两者本就是独立判断（770-774），
     # 寻宝还会按本轮真做过的事同时上报「参与转盘」「参与消消乐」两个加骰任务。
     xxl = plat == "all" and bool(body.get("xxl"))
@@ -1065,7 +1142,10 @@ def _act_run_all(body, accts):
                               "，含AI豆任务" if tasks else "",
                               "，含AI豆苗" if doumi else "",
                               "，含秒杀" if body.get("seckill") else "")
-    return _start(label, cmd)
+    result = _start(label, cmd)
+    if skip_luck and result.get("ok"):
+        result["msg"] = "优惠专区抽奖开发中，已跳过；可通过 CMCC_ENABLE_WIP=luck 启用"
+    return result
 
 
 def _act_voucher_run(body, accts):
@@ -1133,6 +1213,9 @@ def _act_bass_probe(body, accts):
 
 
 def _act_luck_run(body, accts):
+    import features
+    if not features.is_enabled("luck"):
+        return {"ok": False, "err": "优惠专区抽奖开发中，请通过 CMCC_ENABLE_WIP=luck 启用"}
     cmd = py("cmcc_luck.py")
     if body.get("har"):
         hf = safe_project_path(body["har"])
@@ -1362,7 +1445,7 @@ def _act_account_delete(body, accts):
     # 5) 全国签到专属的旁路状态：jwt 缓存 / 「需要新 HAR」名单。
     #    福建（BASS）配置不产生这些文件，且同尾号的全国账号可能还在，只在删全国账号时清。
     if plat == "qwhdhub":
-        for extra in (BASE / f".cmcc_jwt_cache_{key}.json",):
+        for extra in (_data_root() / f".cmcc_jwt_cache_{key}.json",):
             try:
                 extra.unlink(missing_ok=True)
             except OSError as e:
@@ -1525,20 +1608,18 @@ def _act_policy_save(body, accts):
 
 
 def _act_sched_query(body, accts):
-    names = ",".join(f"'{n}'" for n in SCHED_TASKS)
-    ps = ("foreach($n in @(" + names + ")){"
-          "$t=Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue;"
-          "if($t){$i=Get-ScheduledTaskInfo -TaskName $n;"
-          "Write-Host ($n+'  状态='+$t.State+'  下次='+$i.NextRunTime+'  上次结果='+$i.LastTaskResult)}"
-          "else{Write-Host ($n+'  未注册')}}")
-    return _start("查询计划任务", ["powershell", "-NoProfile", "-Command", ps], need_py=False)
+    cmd = (WindowsScheduler.command(_scheduler().query_script()) if IS_WIN
+           else _unix_sched_command("query"))
+    return _start("查询计划任务", cmd, need_py=False)
 
 
 def _act_sched_reg(body, accts):
     # 隐藏启动：无窗口 pythonw + run_hidden.py，避免任务跑起来时闪黑窗口
     pyw = _pythonw()
     if not pyw:
-        return {"ok": False, "err": _NO_PYW_ERR}
+        if IS_WIN:
+            return {"ok": False, "err": _NO_PYW_ERR}
+        pyw = sys.executable if getattr(sys, "frozen", False) else "python3"
     launcher = str(BASE / "run_hidden.py")
     kind = body.get("kind", "sign")
     t = str(body.get("time") or "11:45").strip()
@@ -1547,8 +1628,13 @@ def _act_sched_reg(body, accts):
         return {"ok": False, "err": "时间格式应为 HH:MM（00:00~23:59）"}
     if kind not in SCHED_DEF:
         return {"ok": False, "err": "未知任务类型"}
-    name, ps = _sched_ps(kind, t, pyw, launcher)
-    return _start(f"注册计划任务 {name}", ["powershell", "-NoProfile", "-Command", ps], need_py=False)
+    if IS_WIN:
+        name, ps = _sched_ps(kind, t, pyw, launcher)
+        cmd = WindowsScheduler.command(ps)
+    else:
+        name = SCHED_DEF[kind][0]
+        cmd = _unix_sched_command("register", [[kind, t]], pyw)
+    return _start(f"注册计划任务 {name}", cmd, need_py=False)
 
 
 def _act_sched_apply_all(body, accts):
@@ -1556,7 +1642,9 @@ def _act_sched_apply_all(body, accts):
     # 比在界面上点多次快，也不用逐个等状态刷新。
     pyw = _pythonw()
     if not pyw:
-        return {"ok": False, "err": _NO_PYW_ERR}
+        if IS_WIN:
+            return {"ok": False, "err": _NO_PYW_ERR}
+        pyw = sys.executable if getattr(sys, "frozen", False) else "python3"
     launcher = str(BASE / "run_hidden.py")
     plan = body.get("plan") or [[k, t] for k, t in SCHED_PLAN]
     if not isinstance(plan, list) or not plan:
@@ -1571,26 +1659,29 @@ def _act_sched_apply_all(body, accts):
             return {"ok": False, "err": f"未知任务类型 {kind}"}
         if not _valid_hhmm(t):
             return {"ok": False, "err": f"{kind} 的时刻格式应为 HH:MM（00:00~23:59）"}
-        name, ps = _sched_ps(kind, t, pyw, launcher)
-        parts.append(ps)
+        if IS_WIN:
+            name, ps = _sched_ps(kind, t, pyw, launcher)
+            parts.append(ps)
+        else:
+            name = SCHED_DEF[kind][0]
+            parts.append([kind, t])
         names.append(f"{SCHED_CN.get(kind, name)} {t}")
     with _SCHED_LOCK:
         _SCHED_CACHE["at"] = 0.0
-    r = _start("一键配置全部计划任务",
-               ["powershell", "-NoProfile", "-Command", "\n".join(parts)], need_py=False)
+    cmd = (WindowsScheduler.command("\n".join(parts)) if IS_WIN
+           else _unix_sched_command("register", parts, pyw))
+    r = _start("一键配置全部计划任务", cmd, need_py=False)
     if r.get("ok"):
         r["msg"] = f"正在配置 {len(parts)} 个任务：{'、'.join(names)}"
     return r
 
 
 def _act_sched_unreg_all(body, accts):
-    names = ",".join(f"'{v[0]}'" for v in SCHED_DEF.values())
-    ps = (f"foreach($n in @({names})){{"
-          "Unregister-ScheduledTask -TaskName $n -Confirm:$false -ErrorAction SilentlyContinue};"
-          "Write-Host '全部计划任务已注销'")
+    cmd = (WindowsScheduler.command(_scheduler().unregister_all_script()) if IS_WIN
+           else _unix_sched_command("unregister_all"))
     with _SCHED_LOCK:
         _SCHED_CACHE["at"] = 0.0
-    return _start("注销全部计划任务", ["powershell", "-NoProfile", "-Command", ps], need_py=False)
+    return _start("注销全部计划任务", cmd, need_py=False)
 
 
 def _act_sched_refresh(body, accts):
@@ -1605,8 +1696,10 @@ def _act_sched_unreg(body, accts):
     name = body.get("name", "")
     if name not in SCHED_TASKS:
         return {"ok": False, "err": "非法任务名"}
-    ps = f"Unregister-ScheduledTask -TaskName '{name}' -Confirm:$false; Write-Host '{name} 已注销'"
-    return _start(f"注销计划任务 {name}", ["powershell", "-NoProfile", "-Command", ps], need_py=False)
+    kind = next(k for k, v in SCHED_DEF.items() if v[0] == name)
+    cmd = (WindowsScheduler.command(_scheduler().unregister_script(kind)) if IS_WIN
+           else _unix_sched_command("unregister", [kind]))
+    return _start(f"注销计划任务 {name}", cmd, need_py=False)
 
 
 def _act_stop(body, accts):
@@ -1704,6 +1797,7 @@ def _stats_for(st: dict, plat: str, key: str, shared_keys: set) -> dict:
 
 
 def build_state():
+    import features
     st = load_stats()
     accts = scan_accounts()
     env_ok, env_msg = preflight()
@@ -1725,13 +1819,14 @@ def build_state():
         enriched.append(item)
         g["plats"][a["plat"]] = item
     return {
+        "wip_features": [{"id": "zhangzhou" if key == "flipcard" else key, **features.WIP_FEATURES[key], "enabled": features.is_enabled(key)} for key in ("coclucky", "cut", "fjclock", "coc", "qqt", "satisfaction", "flipcard")],
         "version": VERSION,
         "accounts": list(phones.values()),
         "raw_accounts": enriched,
         "stats": st,
         "eff": efficiency(),
         "task": {"running": RUNNER.running, "label": RUNNER.label},
-        "bass_files": [str(f.relative_to(BASE)) for f in sorted((BASE / "configs_fj").glob("*.json"))] if (BASE / "configs_fj").exists() else [],
+        "bass_files": [str(f.relative_to(_data_root())) for f in sorted((_data_root() / "configs_fj").glob("*.json"))] if (_data_root() / "configs_fj").exists() else [],
         "flowbank": _load_json_safe(_data_dir() / "flowbank_state.json"),
         "daily": _load_json_safe(_data_dir() / "daily_state.json"),
         "luck": _load_json_safe(_data_dir() / "luck_state.json"),
@@ -1940,28 +2035,21 @@ def _sched_read_sync() -> list:
     读取失败（被策略拦 / 超时）时返回上一次的结果，不抛给页面。
     """
     now = time.time()
-    names = ",".join(f"'{n}'" for n in SCHED_TASKS)
-    ps = ("$o=@();foreach($n in @(" + names + ")){"
-          "$t=Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue;"
-          "if($t){$i=Get-ScheduledTaskInfo -TaskName $n;"
-          "$nx='';if($i.NextRunTime){$nx=$i.NextRunTime.ToString('MM-dd HH:mm')};"
-          "$ls='';if($i.LastRunTime){$ls=$i.LastRunTime.ToString('MM-dd HH:mm')};"
-          "$o+=[PSCustomObject]@{name=$n;state=[string]$t.State;"
-          "at=[string]$t.Triggers[0].StartBoundary;"
-          "next=$nx;last=$ls;"
-          "code=[int]$i.LastTaskResult}}};"
-          "ConvertTo-Json @($o) -Compress")
     data = None
     try:
-        p = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
-                           capture_output=True, timeout=12, creationflags=NO_WINDOW)
-        raw = (p.stdout or b"").decode("utf-8", errors="replace").strip()
-        if raw:
-            data = json.loads(raw)
-            if isinstance(data, dict):
-                data = [data]
-            if not isinstance(data, list):
-                data = None
+        if IS_WIN:
+            ps = _scheduler().state_script()
+            p = subprocess.run(WindowsScheduler.command(ps, False),
+                               capture_output=True, timeout=12, creationflags=NO_WINDOW)
+            raw = (p.stdout or b"").decode("utf-8", errors="replace").strip()
+            if raw:
+                data = json.loads(raw)
+                if isinstance(data, dict):
+                    data = [data]
+                if not isinstance(data, list):
+                    data = None
+        else:
+            data = _scheduler().query()
     except Exception:
         data = None
     if data is None:
@@ -1984,7 +2072,7 @@ def _sched_read_sync() -> list:
             "log": SCHED_LOG.get(kind, ""),
             "state": d.get("state") or "",
             # StartBoundary 形如 2026-11-20T06:03:00+08:00，取 HH:MM 回填输入框
-            "time": at[11:16] if len(at) >= 16 and at[10] == "T" else "",
+            "time": at[11:16] if len(at) >= 16 and at[10] == "T" else (at if _valid_hhmm(at) else ""),
             "next": str(d.get("next") or ""),
             "last": last,
             "code": code,
@@ -2068,6 +2156,33 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         return not origin or _host_of(origin) in LOCAL_HOSTS
 
+    def _auth(self) -> ServerAuth:
+        """取当前服务实例的策略；测试里用 __new__ 造的 Handler 回退到本机模式。"""
+        return getattr(getattr(self, "server", None), "auth", LOCAL_AUTH)
+
+    def _bearer_ok(self, token: str) -> bool:
+        header = str(self.headers.get("Authorization") or "").strip()
+        scheme, _, provided = header.partition(" ")
+        if scheme.lower() != "bearer":
+            return False
+        return webauth.verify_token(token, provided.strip())
+
+    def _authorized(self) -> bool:
+        """每个请求（含读）的统一准入检查。
+
+        默认（本机）沿用原 _local_only 的 Host/Origin 校验，行为不变；
+        远程模式要求 Host 与 Origin 都在显式白名单内，并校验 Bearer token。
+        """
+        auth = self._auth()
+        if not auth.remote:
+            return self._local_only()
+        if not webauth.valid_host_origin(
+                self.headers.get("Host", ""), self.headers.get("Origin"),
+                auth.authorities):
+            return False
+        return self._bearer_ok(auth.token)
+
+
     def _send(self, code, ctype, data: bytes):
         try:
             self.send_response(code)
@@ -2085,7 +2200,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(code, "application/json; charset=utf-8", json.dumps(obj, ensure_ascii=False).encode())
 
     def do_GET(self):
-        if not self._local_only():
+        if not self._authorized():
             self._json({"err": "forbidden"}, 403)
             return
         u = urlparse(self.path)
@@ -2129,7 +2244,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"err": "not found"}, 404)
 
     def do_POST(self):
-        if not self._local_only():
+        if not self._authorized():
             self._json({"err": "forbidden"}, 403)
             return
         u = urlparse(self.path)
@@ -2266,15 +2381,30 @@ class ConsoleServer(ThreadingHTTPServer):
     allow_reuse_address = os.name != "nt"
 
 
-def make_server():
-    """绑定本地端口（被占就顺延 10 个），返回 (server, 错误说明)。"""
-    for port in range(PORT, PORT + 11):
+def make_server(host=DEFAULT_HOST, port=None, auth=None):
+    """绑定端口，返回 (server, 错误说明)。
+
+    默认仍在 127.0.0.1 上从 PORT 起顺延 10 个端口，行为不变；
+    远程绑定时端口写在 Host 白名单里，顺延会让白名单失效，所以只试一次。
+    """
+    port = PORT if port is None else int(port)
+    if not _is_loopback(host) and not (auth and auth.remote and auth.token):
+        return None, "非回环地址必须启用 token 认证，拒绝启动。"
+    if _is_loopback(host):
+        candidates = range(port, port + 11)
+        exhausted = f"端口 {port}~{port + 10} 均被占用，请关闭占用程序后重试。"
+    else:
+        candidates = (port,)
+        exhausted = f"无法绑定 {host}:{port}，请检查端口占用与地址是否属于本机。"
+    for candidate in candidates:
         try:
-            return ConsoleServer(("127.0.0.1", port), Handler), ""
+            srv = ConsoleServer((host, candidate), Handler)
+            srv.auth = auth or LOCAL_AUTH
+            return srv, ""
         except OSError as e:
             _swallow("server.bind", e)
             continue
-    return None, f"端口 {PORT}~{PORT + 10} 均被占用，请关闭占用程序后重试。"
+    return None, exhausted
 
 
 def alert(msg: str):
@@ -2288,31 +2418,66 @@ def alert(msg: str):
             _swallow("alert.messagebox", e)
 
 
-def main() -> int:
+def _install_sigterm(srv):
+    """容器里 tini 转发 SIGTERM：从独立线程 shutdown，避免阻塞 serve_forever。"""
+    def handler(signum, frame):     # noqa: ARG001 - signal 回调签名固定
+        threading.Thread(target=srv.shutdown, daemon=True).start()
+
+    try:
+        signal.signal(signal.SIGTERM, handler)
+    except (AttributeError, ValueError) as e:
+        _swallow("server.sigterm", e)
+
+
+def main(argv=None) -> int:
     """浏览器模式入口：python dashboard.py / run_gui.bat。
 
     这个入口原先根本不存在——模块只有定义没有启动代码，
     run_gui.bat 双击后进程秒退，既不监听也不开浏览器，还不报错。
+
+    远程/容器模式：--host 非回环时必须提供 token，否则拒绝启动；
+    请求侧由 Handler._authorized 统一校验 Bearer 与 Host/Origin。
     """
+    args = server_argument_parser().parse_args([] if argv is None else argv)
+    try:
+        cfg = resolve_server_config(args)
+    except ValueError as e:
+        alert(f"拒绝启动：{e}")
+        return 2
     ok, msg = preflight(force=True)
     if not ok:
         alert(msg)          # 界面照常起，让用户看得到说明再去装 Python
-    srv, err = make_server()
+    if not cfg.remote and cfg.host == DEFAULT_HOST and cfg.port == PORT:
+        srv, err = make_server()    # 保持原调用方式，桌面版行为完全不变
+    else:
+        srv, err = make_server(cfg.host, cfg.port,
+                               ServerAuth(cfg.remote, cfg.token, cfg.authorities))
     if srv is None:
         alert(err)
         return 1
-    url = f"http://127.0.0.1:{srv.server_address[1]}"
-    print(f"签到控制台已启动：{url}\n关闭本窗口即退出。")
-    try:
-        webbrowser.open(url)
-    except Exception as e:
-        _swallow("webbrowser.open", e)
+    port = srv.server_address[1]
+    if cfg.remote:
+        print(f"签到控制台已启动：http://{cfg.host}:{port}\n"
+              "远程模式：每个请求都必须携带 Authorization: Bearer <token>，"
+              "并经 Host/Origin 白名单校验。")
+    else:
+        url = f"http://127.0.0.1:{port}"
+        print(f"签到控制台已启动：{url}\n关闭本窗口即退出。")
+        try:
+            webbrowser.open(url)
+        except Exception as e:
+            _swallow("webbrowser.open", e)
+    _install_sigterm(srv)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         print("\n已退出")
+    finally:
+        close = getattr(srv, "server_close", None)
+        if close:
+            close()
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))
