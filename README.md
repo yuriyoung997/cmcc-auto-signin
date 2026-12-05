@@ -25,7 +25,7 @@
 | **qwhdhub** | `wx.10086.cn` | 全国签到、月签、群签、任务、秒杀 | `app_token` = `JSESSIONID=…; UID=…; ticketID=…` | 随机（10 分钟 ~ 11 小时不等，分钟级实测） |
 | **BASS** | `wap.fj.10086.cn` | 福建养成游戏、流量银行、消消乐、优惠抽奖 | `Bearer token` = 36 位 UUID | **≥20 小时**（实测仍存活） |
 
-**已覆盖的活动**
+**已覆盖的活动**（🚧 = 开发中，尚未验证：控制台里入口置灰，批量运行与计划任务默认跳过；开发者可用 `CMCC_ENABLE_WIP=<id>` 或 `*` 显式开启，id 见 `features.py`）
 
 | 活动 | 说明 | 每日收益 |
 |---|---|---|
@@ -40,14 +40,14 @@
 | 拓展活动三合一 | 周六游戏中心 / 追剧领福利 / 全民掼蛋挑战赛 | 游戏币抽奖 / 流量券 |
 | 手气红包拆包 | `cmcc_redpacket.py`：查分享码 + 小程序渠道多号互拆 | 流量日包（需微信抓一次小程序包） |
 | **AI豆苗养成记** | `cmcc_doumi.py`：移动爱购签到 + 浏览/分享任务 + 逐条领取阳光值；付费/真实操作类自动跳过 | 阳光值（攒满兑视频会员/话费券/流量券） |
-| 全球通签到 | `cmcc_qqt.py`：qqt 每日签到 + 严格条件补签（只补服务端明确标记可补、taskId 齐全的日期） | 签到奖励 / 补签 |
-| 幸运三日签 | `cmcc_coc.py --lucky3`：COC3 `task/accumulateSign`，先查今日是否已签，未签才签一次并回读；token 优先用配置的 `coc_user_token`，没有则用 `app_token` 现换（`userLoginV2`） | 累签进度（不抽奖、不领奖） |
-| 福建砍价 / 互助 | `cmcc_cut.py`：`recharge/every` 砍价与助力，需账号已有可砍卡券；Bearer 需抓包获取 | 话费 / 流量券 |
+| 🚧 全球通签到 | `cmcc_qqt.py`：qqt 每日签到 + 严格条件补签（只补服务端明确标记可补、taskId 齐全的日期） | 签到奖励 / 补签 |
+| 🚧 幸运三日签 | `cmcc_coc.py --lucky3`：COC3 `task/accumulateSign`，先查今日是否已签，未签才签一次并回读；token 优先用配置的 `coc_user_token`，没有则用 `app_token` 现换（`userLoginV2`） | 累签进度（不抽奖、不领奖） |
+| 🚧 福建砍价 / 互助 | `cmcc_cut.py`：`recharge/every` 砍价与助力，需账号已有可砍卡券；Bearer 需抓包获取 | 话费 / 流量券 |
 | 领券中心 | `cmcc_voucher.py`：按券的开放时间领未领的免费券（话费券、流量券、活动券），重复领自动跳过 | 话费券 / 流量券（需先导入新鲜 HAR） |
-| 全国评价送流量 | `cmcc_satisfaction.py`：满意度2026（集团渠道）点引导 → 评分 → 抽完赠送机会，中奖自动入账 | 2GB 流量日包 / 话费券（需 BASS Bearer） |
-| 漳州专属翻卡 | `cmcc_zhangzhou.py`：山海漳州·感恩四季（`flipcard/1026091528`）查机会 → `lotterySafely` 抽奖，中奖自动入账；仅限漳州移动号 | 5GB 流量包 |
+| 🚧 全国评价送流量 | `cmcc_satisfaction.py`：满意度2026（集团渠道）点引导 → 评分 → 抽完赠送机会，中奖自动入账 | 2GB 流量日包 / 话费券（需 BASS Bearer） |
+| 🚧 漳州专属翻卡 | `cmcc_zhangzhou.py`：山海漳州·感恩四季（`flipcard/1026091528`）查机会 → `lotterySafely` 抽奖，中奖自动入账；仅限漳州移动号 | 5GB 流量包 |
 
-> **登录态寿命**：所有链路的根是 `app_token`（`JSESSIONID=…`），寿命是服务端单次签发的随机值（实测 10 分钟 ~ 11 小时不等）。**目前没有可用的自动续期接口**：2026-12-04 复测缓存 jwt 与新鲜 app_token 两条路都返回「APP登录状态已过期」，`nguac/model/sso/jsession` 的 `authCode` 只用于灵犀 AI 聊天，不是续期口子。每个号需在有效期内重新抓包导入后再跑；福建 Bearer（`pageInit` 的 `sso.token`）无法由 `app_token` 换出，需单独抓。周三充值日里的「7日打卡」由 `cmcc_wed.py` 负责（`signFinishTask` 上报首个待做打卡任务并回读），与 COC `dailyLoginEvent` 不是同一个活动。
+> **登录态寿命**：所有链路的根是 `app_token`（`JSESSIONID=…`），寿命是服务端单次签发的随机值（实测 10 分钟 ~ 11 小时不等）。**目前没有可用的自动续期接口**：2026-12-04 复测缓存 jwt 与新鲜 app_token 两条路都返回「APP登录状态已过期」，`nguac/model/sso/jsession` 的 `authCode` 只用于灵犀 AI 聊天，不是续期口子。每个号需在有效期内重新抓包导入后再跑；福建 Bearer（`pageInit` 的 `sso.token`）无法由 `app_token` 换出，需单独抓。周三充值日（`cmcc_wed.py`，同属 🚧 开发中，`CMCC_ENABLE_WIP=wed` 开启）里的「7日打卡」由 `cmcc_wed.py` 负责（`signFinishTask` 上报首个待做打卡任务并回读），与 COC `dailyLoginEvent` 不是同一个活动。
 
 > Windows 日常只需双击 `签到领福利.exe`，macOS / Linux / Docker 部署见下方「多平台支持」，其余章节用于排障与进阶配置。
 
@@ -82,6 +82,8 @@
 > **开箱即用（推荐）**：Windows 用户可直接前往仓库右侧 **Releases** 下载最新的 `cmcc-auto-signin-v*-win64.zip`，解压后双击 `签到领福利.exe` 即可使用（无需安装 Python；仅注册 Windows 计划任务时需安装 Python 3.9+）。
 
 > **其他平台（Beta，未真机验证）**：macOS（arm64 / x86_64 `.dmg`）、Linux（x64 / arm64 无头版 `.tar.gz`）与 Docker（`docker-compose.yml`）安装与运行方式见 [docs/README_PLATFORMS.md](docs/README_PLATFORMS.md)。
+
+> **Docker（Beta）**：镜像 `ghcr.io/yuriyoung997/cmcc-auto-signin:<版本号>`（amd64 / arm64）。最简步骤：克隆仓库，在仓库目录里先 `mkdir -p secrets` 并生成 `secrets/cmcc_dash_token.txt`（命令见文件开头注释），再 `docker compose up -d --build`（本地构建；想直接用 GHCR 镜像，把 compose 里的 `image` 改成上面的镜像并去掉 `build`），浏览器访问 `http://127.0.0.1:8765`，用 token 登录。局域网访问必须配置可信地址白名单，公网务必放在带 TLS 与访问认证的反向代理后面，详见 [docs/platform/docker.md](docs/platform/docker.md)。没法传 HAR 文件时，控制台「导入抓包文件」里可以直接**粘贴 HAR 文本**（需完整 HAR；只贴 Cookie / JSESSIONID 无法验证归属，不会被接受）。
 
 > **运行环境说明**：双击 `签到领福利.exe` 在界面里点按钮时，任务脚本由 exe 自带运行时解释执行（`--run-script`），**不需要本机安装 Python**，只需确保 exe 与 `cmcc_*.py`、`static/` 在同一目录。但如果要使用 **Windows 计划任务**（`run_*.bat`）或双击 `run_gui.bat` 在浏览器运行，电脑上仍需安装 Python 3.9+ 与 `requests` 等依赖。
 
