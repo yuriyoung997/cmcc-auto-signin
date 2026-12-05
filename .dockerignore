@@ -1,0 +1,46 @@
+# Private data and local artefacts never belong in the image.
+.git
+.gitattributes
+.github
+.gitignore
+
+# User credentials, HAR captures and generated data
+configs/
+configs_fj/
+configs_bass/
+configs_luck/
+gui_data/
+incoming_har/
+logs/
+secrets/
+*.har
+*.log
+*.json.bak
+config*.json
+!config.example.json
+!config_fj.example.json
+
+# Local state / caches / builds
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+node_modules/
+package-lock.json
+
+# Windows / desktop packaging output
+*.exe
+*.spec
+*.ico
+*.bat
+
+# Container files are harmless but keep the context small
+Dockerfile
+docker-compose.yml
+.dockerignore
+docs/
+tests/

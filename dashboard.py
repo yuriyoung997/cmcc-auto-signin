@@ -17,12 +17,15 @@ dashboard.py —— 中国移动自动签到 · 图形控制台（Web 版）
 放置：与 run_all.py 同目录，双击 run_gui.bat 或 python dashboard.py
 """
 
+import argparse
 import contextlib
 import importlib.util
 import io
+import ipaddress
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -34,11 +37,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import urllib.request
 from urllib.parse import urlparse, parse_qs
+from typing import NamedTuple
 
 from common import (PLAT_STATS_FIELDS, VERSION, _swallow, assert_safe_url, atomic_write_json,
                     child_cmd, known_dead, load_global_settings, load_policy, parse_result,
                     pushplus_token_ok, save_global_settings, save_policy,
                     seed_platform_stats, stats_key, swallowed_diagnostics, update_json)
+import webauth
 
 # PyInstaller 冻结后 __file__ 指向临时解压目录，BASE 改用 exe 所在目录（项目根）
 if getattr(sys, "frozen", False):
@@ -55,6 +60,115 @@ def _data_dir() -> Path:
 MANUAL_MIN_PER_RUN = 5
 PORT = int(os.environ.get("CMCC_DASH_PORT", "8765"))
 IS_WIN = os.name == "nt"
+
+
+# ======================================================================
+# 监听地址与远程访问（默认仍只监听 127.0.0.1，行为与之前一致）
+# ======================================================================
+#
+# 远程/容器部署时允许改绑定地址，但非回环地址必须提供 Bearer token，
+# 且每个请求（含 GET）都要同时通过 Host/Origin 白名单与 token 校验。
+# 白名单必须显式配置，绝不从请求头推导（见 docs/audit/security.md）。
+DEFAULT_HOST = "127.0.0.1"
+TOKEN_ENV = "CMCC_DASH_TOKEN"
+TOKEN_FILE_ENV = "CMCC_DASH_TOKEN_FILE"
+AUTHORITY_ENV = "CMCC_DASH_TRUSTED_AUTHORITIES"
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "[::1]", "::1")
+
+
+class ServerAuth(NamedTuple):
+    """每个服务实例的请求策略：默认仅本机、无 token。"""
+    remote: bool = False
+    token: str = ""
+    authorities: frozenset = frozenset()
+
+
+LOCAL_AUTH = ServerAuth()
+
+
+class ServerConfig(NamedTuple):
+    host: str
+    port: int
+    token: str
+    remote: bool
+    authorities: frozenset
+
+
+def _is_loopback(host: str) -> bool:
+    """判断绑定地址是否为本机回环（与 webauth.bind_policy 口径一致）。"""
+    value = str(host or "").strip()
+    try:
+        return ipaddress.ip_address(value.strip("[]")).is_loopback
+    except ValueError:
+        return value.lower() == "localhost"
+
+
+def load_token(explicit=None, env=None) -> str:
+    """按「显式参数 > 文件 > 环境变量」取 token；只读取，不打印。"""
+    if explicit:
+        return explicit.strip()
+    env = os.environ if env is None else env
+    path = str(env.get(TOKEN_FILE_ENV) or "").strip()
+    if path:
+        try:
+            return Path(path).read_text(encoding="utf-8").strip()
+        except OSError as exc:
+            raise ValueError(f"无法读取 token 文件 {path}：{exc}") from exc
+    return str(env.get(TOKEN_ENV) or "").strip()
+
+
+def default_authorities(host: str, port: int) -> tuple:
+    """远程模式的默认白名单：绑定地址 + 回环地址（含端口）。
+
+    局域网里通过 NAS 域名/IP 访问时，仍要显式追加
+    CMCC_DASH_TRUSTED_AUTHORITIES（如 nas.example:8765），否则拒绝。
+    """
+    allowed = {host, f"{host}:{port}"}
+    for loop in LOOPBACK_HOSTS:
+        allowed.add(loop)
+        allowed.add(f"{loop}:{port}")
+    return tuple(sorted(allowed))
+
+
+def build_server_config(host=DEFAULT_HOST, port=None, token=None,
+                        authorities=None) -> ServerConfig:
+    """校验并构造监听配置；非回环绑定缺 token 时抛 ValueError（拒绝启动）。"""
+    host = (host or DEFAULT_HOST).strip()
+    port = PORT if port is None else int(port)
+    token = load_token() if token is None else str(token).strip()
+    # bind_policy 是唯一的准入判断：远程 + 空 token 直接抛错。
+    webauth.bind_policy(host, token)
+    remote = not _is_loopback(host)
+    if remote:
+        if isinstance(authorities, str):
+            authorities = [x.strip() for x in authorities.split(",") if x.strip()]
+        allowed = tuple(authorities or default_authorities(host, port))
+    else:
+        allowed = ()
+    return ServerConfig(host, port, token, remote, frozenset(allowed))
+
+
+def server_argument_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="中国移动自动签到 · Web 控制台")
+    parser.add_argument("--host", default=os.environ.get("CMCC_DASH_HOST", DEFAULT_HOST),
+                        help="监听地址（默认 127.0.0.1；非回环必须提供 token）")
+    parser.add_argument("--port", type=int,
+                        default=int(os.environ.get("CMCC_DASH_PORT", str(PORT))),
+                        help=f"监听端口（默认 {PORT}）")
+    parser.add_argument("--trusted-authority", dest="authorities", action="append",
+                        metavar="HOST[:PORT]",
+                        help="允许的 Host/Origin 白名单，可重复；也可用环境变量 "
+                             f"{AUTHORITY_ENV}（逗号分隔）")
+    return parser
+
+
+def resolve_server_config(args) -> ServerConfig:
+    authorities = args.authorities
+    if authorities is None:
+        raw = os.environ.get(AUTHORITY_ENV, "")
+        authorities = [x.strip() for x in raw.split(",") if x.strip()]
+    return build_server_config(args.host, args.port, load_token(), authorities)
+
 from cmcc_platform.process import NO_WINDOW, pythonw as platform_pythonw, terminate
 from cmcc_platform import current as current_scheduler
 from cmcc_platform.scheduler import WindowsScheduler, sched_start, valid_hhmm
@@ -2008,6 +2122,33 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         return not origin or _host_of(origin) in LOCAL_HOSTS
 
+    def _auth(self) -> ServerAuth:
+        """取当前服务实例的策略；测试里用 __new__ 造的 Handler 回退到本机模式。"""
+        return getattr(getattr(self, "server", None), "auth", LOCAL_AUTH)
+
+    def _bearer_ok(self, token: str) -> bool:
+        header = str(self.headers.get("Authorization") or "").strip()
+        scheme, _, provided = header.partition(" ")
+        if scheme.lower() != "bearer":
+            return False
+        return webauth.verify_token(token, provided.strip())
+
+    def _authorized(self) -> bool:
+        """每个请求（含读）的统一准入检查。
+
+        默认（本机）沿用原 _local_only 的 Host/Origin 校验，行为不变；
+        远程模式要求 Host 与 Origin 都在显式白名单内，并校验 Bearer token。
+        """
+        auth = self._auth()
+        if not auth.remote:
+            return self._local_only()
+        if not webauth.valid_host_origin(
+                self.headers.get("Host", ""), self.headers.get("Origin"),
+                auth.authorities):
+            return False
+        return self._bearer_ok(auth.token)
+
+
     def _send(self, code, ctype, data: bytes):
         try:
             self.send_response(code)
@@ -2025,7 +2166,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(code, "application/json; charset=utf-8", json.dumps(obj, ensure_ascii=False).encode())
 
     def do_GET(self):
-        if not self._local_only():
+        if not self._authorized():
             self._json({"err": "forbidden"}, 403)
             return
         u = urlparse(self.path)
@@ -2069,7 +2210,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"err": "not found"}, 404)
 
     def do_POST(self):
-        if not self._local_only():
+        if not self._authorized():
             self._json({"err": "forbidden"}, 403)
             return
         u = urlparse(self.path)
@@ -2206,15 +2347,28 @@ class ConsoleServer(ThreadingHTTPServer):
     allow_reuse_address = os.name != "nt"
 
 
-def make_server():
-    """绑定本地端口（被占就顺延 10 个），返回 (server, 错误说明)。"""
-    for port in range(PORT, PORT + 11):
+def make_server(host=DEFAULT_HOST, port=None, auth=None):
+    """绑定端口，返回 (server, 错误说明)。
+
+    默认仍在 127.0.0.1 上从 PORT 起顺延 10 个端口，行为不变；
+    远程绑定时端口写在 Host 白名单里，顺延会让白名单失效，所以只试一次。
+    """
+    port = PORT if port is None else int(port)
+    if _is_loopback(host):
+        candidates = range(port, port + 11)
+        exhausted = f"端口 {port}~{port + 10} 均被占用，请关闭占用程序后重试。"
+    else:
+        candidates = (port,)
+        exhausted = f"无法绑定 {host}:{port}，请检查端口占用与地址是否属于本机。"
+    for candidate in candidates:
         try:
-            return ConsoleServer(("127.0.0.1", port), Handler), ""
+            srv = ConsoleServer((host, candidate), Handler)
+            srv.auth = auth or LOCAL_AUTH
+            return srv, ""
         except OSError as e:
             _swallow("server.bind", e)
             continue
-    return None, f"端口 {PORT}~{PORT + 10} 均被占用，请关闭占用程序后重试。"
+    return None, exhausted
 
 
 def alert(msg: str):
@@ -2228,31 +2382,66 @@ def alert(msg: str):
             _swallow("alert.messagebox", e)
 
 
-def main() -> int:
+def _install_sigterm(srv):
+    """容器里 tini 转发 SIGTERM：从独立线程 shutdown，避免阻塞 serve_forever。"""
+    def handler(signum, frame):     # noqa: ARG001 - signal 回调签名固定
+        threading.Thread(target=srv.shutdown, daemon=True).start()
+
+    try:
+        signal.signal(signal.SIGTERM, handler)
+    except (AttributeError, ValueError) as e:
+        _swallow("server.sigterm", e)
+
+
+def main(argv=None) -> int:
     """浏览器模式入口：python dashboard.py / run_gui.bat。
 
     这个入口原先根本不存在——模块只有定义没有启动代码，
     run_gui.bat 双击后进程秒退，既不监听也不开浏览器，还不报错。
+
+    远程/容器模式：--host 非回环时必须提供 token，否则拒绝启动；
+    请求侧由 Handler._authorized 统一校验 Bearer 与 Host/Origin。
     """
+    args = server_argument_parser().parse_args([] if argv is None else argv)
+    try:
+        cfg = resolve_server_config(args)
+    except ValueError as e:
+        alert(f"拒绝启动：{e}")
+        return 2
     ok, msg = preflight(force=True)
     if not ok:
         alert(msg)          # 界面照常起，让用户看得到说明再去装 Python
-    srv, err = make_server()
+    if not cfg.remote and cfg.host == DEFAULT_HOST and cfg.port == PORT:
+        srv, err = make_server()    # 保持原调用方式，桌面版行为完全不变
+    else:
+        srv, err = make_server(cfg.host, cfg.port,
+                               ServerAuth(cfg.remote, cfg.token, cfg.authorities))
     if srv is None:
         alert(err)
         return 1
-    url = f"http://127.0.0.1:{srv.server_address[1]}"
-    print(f"签到控制台已启动：{url}\n关闭本窗口即退出。")
-    try:
-        webbrowser.open(url)
-    except Exception as e:
-        _swallow("webbrowser.open", e)
+    port = srv.server_address[1]
+    if cfg.remote:
+        print(f"签到控制台已启动：http://{cfg.host}:{port}\n"
+              "远程模式：每个请求都必须携带 Authorization: Bearer <token>，"
+              "并经 Host/Origin 白名单校验。")
+    else:
+        url = f"http://127.0.0.1:{port}"
+        print(f"签到控制台已启动：{url}\n关闭本窗口即退出。")
+        try:
+            webbrowser.open(url)
+        except Exception as e:
+            _swallow("webbrowser.open", e)
+    _install_sigterm(srv)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         print("\n已退出")
+    finally:
+        close = getattr(srv, "server_close", None)
+        if close:
+            close()
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))
