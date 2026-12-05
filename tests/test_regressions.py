@@ -1216,7 +1216,8 @@ class TestFrozenPathGuards(unittest.TestCase):
             try:
                 sys.frozen = True
                 sys.executable = str(fake_exe)
-                self.assertEqual(common.app_base().resolve(), Path(d).resolve())
+                with mock.patch.object(sys, "platform", "win32"):
+                    self.assertEqual(common.app_base().resolve(), Path(d).resolve())
             finally:
                 if old_frozen is None:
                     del sys.frozen
@@ -2246,7 +2247,8 @@ class TestHiddenTaskLauncher(unittest.TestCase):
         real = dashboard.RUNNER
         dashboard.RUNNER = FakeRunner()
         try:
-            dashboard.do_action({"action": "sched_reg", "kind": "mail", "time": "00:00"})
+            with mock.patch.object(dashboard, "IS_WIN", True):
+                dashboard.do_action({"action": "sched_reg", "kind": "mail", "time": "00:00"})
         finally:
             dashboard.RUNNER = real
         ps = captured[-1]
@@ -2447,7 +2449,8 @@ class TestUsabilityFixes(unittest.TestCase):
         with mock.patch.object(sys, "frozen", True, create=True), \
                 mock.patch("shutil.which", lambda n: None):
             self.assertEqual(dashboard._pythonw(), "")
-        with mock.patch.object(dashboard, "_pythonw", lambda: ""):
+        with mock.patch.object(dashboard, "IS_WIN", True), \
+                mock.patch.object(dashboard, "_pythonw", lambda: ""):
             r = dashboard.do_action({"action": "sched_reg", "kind": "morning", "time": "11:40"})
         self.assertFalse(r["ok"])
         self.assertIn("pythonw", r["err"])
@@ -2579,7 +2582,8 @@ class TestUsabilityFixes(unittest.TestCase):
             time.sleep(0.3)
             return mock.Mock(stdout=b"[]")
 
-        with mock.patch.object(dashboard.subprocess, "run", slow_run):
+        with mock.patch.object(dashboard, "IS_WIN", True), \
+                mock.patch.object(dashboard.subprocess, "run", slow_run):
             t0 = time.time()
             out = dashboard._sched_state(ttl=90)
             elapsed = time.time() - t0
@@ -2589,7 +2593,8 @@ class TestUsabilityFixes(unittest.TestCase):
         self.assertEqual(len(calls), 1)
 
     def test_sched_read_failure_is_distinguishable_from_none_registered(self):
-        with mock.patch.object(dashboard.subprocess, "run", side_effect=OSError("blocked")):
+        with mock.patch.object(dashboard, "IS_WIN", True), \
+                mock.patch.object(dashboard.subprocess, "run", side_effect=OSError("blocked")):
             dashboard._sched_state(ttl=0)
         self.assertIs(dashboard._SCHED_CACHE["ok"], False)
 

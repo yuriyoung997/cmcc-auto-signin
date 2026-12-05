@@ -68,7 +68,6 @@ def api(s: requests.Session, referer: str, path: str) -> dict:
         raise RuntimeError(f"{path} 请求失败：{e}") from None
     if not isinstance(j, dict):
         raise RuntimeError(f"{path} 响应不是对象")
-    code = str(j.get("code") or "")
     if any(k in str(j.get("msg") or "") for k in ("登录", "过期", "失效")):
         raise SessionExpired(f"{path} 会话失效：{j.get('msg')}")
     return j

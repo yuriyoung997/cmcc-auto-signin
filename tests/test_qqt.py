@@ -354,7 +354,7 @@ class QqtMaskedHarImportTest(unittest.TestCase):
             self.assertIn("全国登录确认的账号不是全球通", "\n".join(lines))
 
     def test_multi_account_har_attributes_only_matching_national_phone(self):
-        t1, t2 = self._token(13), self._token(14)
+        t2 = self._token(14)
         with tempfile.TemporaryDirectory() as td:
             base = self._base(td)
             a = base / "configs" / "8000.json"

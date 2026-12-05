@@ -51,10 +51,15 @@ if getattr(sys, "frozen", False):
     BASE = Path(sys.executable).resolve().parent
 else:
     BASE = Path(__file__).resolve().parent
+_DEFAULT_BASE = BASE
 
 
 def _data_root() -> Path:
-    return BASE if sys.platform == "win32" and not os.environ.get("CMCC_DATA_DIR") else platform_data_dir()
+    if os.environ.get("CMCC_DATA_DIR"):
+        return platform_data_dir()
+    if BASE != _DEFAULT_BASE:
+        return BASE
+    return BASE if sys.platform == "win32" else platform_data_dir()
 
 
 def _data_dir() -> Path:
