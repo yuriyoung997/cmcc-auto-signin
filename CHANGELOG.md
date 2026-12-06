@@ -9,6 +9,8 @@
 - 消消乐：`--auto-times`（或策略 `xxl.auto_times=true`）玩到体力/当日次数用完为止，金币换来的额外体力也能用掉；`--times 5` 仍是硬上限，`--times 0` 只做任务/兑换。多号互助本月号对用完后明确提示，不再静默跳过。
 - 环闽寻宝记：`--mutual-assist` 每号每日最多助他人 3 次，自动换本月未配对的号对把日额度用满；同一对号每月仍只算 1 次，号对全用完后提示「每日3次额度刷新也用不上」。
 - 签到页 AI豆任务：`mark/task` 体系补齐握手型任务的 cmlive 直播/视频站握手（`advert/signIn`），hlwyxhdhub 活动页握手复用 mark 会话，不再单独换票；`taskToken` 改取 `taskInfo.data.taskToken`。**第三方 App 跳转类任务不做**（涉及广告回测/归因上报），脚本只处理站内握手与 http(s) 到访。
+- 追剧领福利：修正抽奖余额字段（`wallet_key` 用 `winRemain`，`remain` 恒为 0），之前攒下的机会一直被读成 0 导致漏抽。
+- BASS 配置：`configs_fj/fj1.json` → `3239.json`、`fj2.json` → `4167.json`，脚本默认路径与文档同步；README 补充 BASS Bearer 账号级、跨活动通用（灵宠/寻宝/周三充值/满意度共用一张票）。
 - 文档：README 同步领券筛选、消消乐自动局数、寻宝互助与 AI豆任务说明；DESIGN.md 契约同步为 5 张 KPI。
 
 ## v1.6.1 (2026-12-05)
