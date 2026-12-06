@@ -143,5 +143,139 @@ class TaskCounterTest(unittest.TestCase):
         self.assertEqual(c["done"], 3)
 
 
+class OpenFinishRoutingTest(unittest.TestCase):
+    """open_finish_task 按 jumpUrl 目标站路由，且 taskToken 来源正确。"""
+
+    def test_no_token_returns_false(self):
+        with mock.patch.object(X, "_cmlive_open_finish") as cm, \
+                mock.patch.object(X, "_hlwyxhd_open_finish") as hl:
+            self.assertFalse(
+                X.open_finish_task(None, "r", {"jumpUrl": "https://v.cmcc-cs.cn/x"}))
+            cm.assert_not_called()
+            hl.assert_not_called()
+
+    def test_routes_cmlive(self):
+        ju = "https://v.cmcc-cs.cn/cmlive/live/room?id=1"
+        with mock.patch.object(X, "_cmlive_open_finish", return_value=True) as cm, \
+                mock.patch.object(X, "_hlwyxhd_open_finish") as hl:
+            ok = X.open_finish_task(None, "r", {"jumpUrl": ju}, "T")
+        self.assertTrue(ok)
+        cm.assert_called_once_with(None, "r", ju, "T")
+        hl.assert_not_called()
+
+    def test_routes_hlwyxhd(self):
+        ju = "https://wx.10086.cn/hlwyxhdhub/act-wedrecharge/index.html"
+        with mock.patch.object(X, "_cmlive_open_finish") as cm, \
+                mock.patch.object(X, "_hlwyxhd_open_finish", return_value=True) as hl:
+            ok = X.open_finish_task(None, "r", {"jumpUrl": ju}, "T")
+        self.assertTrue(ok)
+        hl.assert_called_once_with(None, "r", "T")
+        cm.assert_not_called()
+
+    def test_token_falls_back_to_jumpurl(self):
+        with mock.patch.object(X, "_hlwyxhd_open_finish", return_value=True) as hl:
+            X.open_finish_task(
+                None, "r", {"jumpUrl": "https://wx.10086.cn/x?taskToken=ABC"}, "")
+        hl.assert_called_once_with(None, "r", "ABC")
+
+
+class MarkHandshakeTaskTest(unittest.TestCase):
+    """握手型 mark 任务：不调 finishTask，握手成功即可领奖。"""
+
+    def test_handshake_task_skips_finish_task(self):
+        calls = []
+
+        def api(s, ref, method, path, body=None):
+            calls.append((path, body))
+            if path.endswith("taskList"):
+                return {"data": {"tasks": [
+                    {"taskId": "9", "status": 0, "taskName": "看直播",
+                     "jumpUrl": "https://v.cmcc-cs.cn/cmlive/live/room?id=1"}]}}
+            if path.endswith("taskInfo"):
+                return {"data": {"taskType": "10", "taskToken": "TK", "scanTime": 0}}
+            if path.endswith("getTaskAward"):
+                return {"code": "SUCCESS", "data": {"awardNum": "1"}}
+            return {"code": "FAIL", "msg": "x"}
+
+        with mock.patch.object(X, "api_call", api), \
+                mock.patch.object(X, "open_finish_task", return_value=True) as of, _no_sleep():
+            c = {}
+            X.run_mark_tasks(None, "r", object(), False, c)
+        self.assertEqual(c["done"], 1)
+        of.assert_called_once()
+        self.assertTrue(any(p.endswith("getTaskAward") for p, _ in calls))
+        self.assertFalse(any(p.endswith("finishTask") for p, _ in calls))
+
+    def test_handshake_failure_counts_skipped(self):
+        def api(s, ref, method, path, body=None):
+            if path.endswith("taskList"):
+                return {"data": {"tasks": [
+                    {"taskId": "9", "status": 0, "taskName": "看直播",
+                     "jumpUrl": "https://v.cmcc-cs.cn/cmlive/live/room?id=1"}]}}
+            if path.endswith("taskInfo"):
+                return {"data": {"taskType": "10", "taskToken": "TK", "scanTime": 0}}
+            return {"code": "SUCCESS", "data": {}}
+
+        with mock.patch.object(X, "api_call", api), \
+                mock.patch.object(X, "open_finish_task", return_value=False), _no_sleep():
+            c = {}
+            out = X.run_mark_tasks(None, "r", object(), False, c)
+        self.assertNotIn("done", c)
+        self.assertIn("跳过 1", out)
+
+
+class CmliveHandshakeBodyTest(unittest.TestCase):
+    """cmlive advert/signIn 握手 body 形状对齐 2026-12-06 HAR。"""
+
+    def test_open_finish_success(self):
+        seq = []
+
+        def post(cs, jwt, path, body, ref):
+            seq.append((path, body))
+            if path.endswith("getOneTaskInfo"):
+                return {"rtnCode": "0", "object": {
+                    "code": "SUCCESS", "data": {"cToken": "CT", "scanTime": 5}}}
+            return {"rtnCode": "0", "object": {"code": "SUCCESS", "data": True}}
+
+        with mock.patch.object(X, "open_cmlive_session", lambda *a: ("cs", "jwt")), \
+                mock.patch.object(X, "cmlive_post", post), _no_sleep():
+            ok = X._cmlive_open_finish(
+                None, "r", "https://v.cmcc-cs.cn/cmlive/live/room?id=1", "TK")
+        self.assertTrue(ok)
+        self.assertTrue(seq[0][0].endswith("advert/signIn/getOneTaskInfo"))
+        self.assertEqual(seq[0][1], {"taskToken": "TK"})
+        self.assertTrue(seq[1][0].endswith("advert/signIn/openFinish"))
+        self.assertEqual(seq[1][1], {"cToken": "CT"})
+
+    def test_open_finish_no_ctoken(self):
+        def post(cs, jwt, path, body, ref):
+            return {"rtnCode": "0", "object": {"code": "SUCCESS", "data": {}}}
+
+        with mock.patch.object(X, "open_cmlive_session", lambda *a: ("cs", "jwt")), \
+                mock.patch.object(X, "cmlive_post", post), _no_sleep():
+            self.assertFalse(X._cmlive_open_finish(None, "r", "u", "TK"))
+
+
+class HlwyxhdHandshakeBodyTest(unittest.TestCase):
+    """hlwyxhdhub open/_pub 握手 body 形状。"""
+
+    def test_open_finish_success(self):
+        seq = []
+
+        def api(s, ref, method, path, body=None):
+            seq.append((path, body))
+            if path.endswith("getOneTaskInfo"):
+                return {"code": "SUCCESS", "data": {"cToken": "CT", "scanTime": 5}}
+            return {"code": "SUCCESS"}
+
+        with mock.patch.object(X, "api_call", api), _no_sleep():
+            ok = X._hlwyxhd_open_finish(None, "r", "TK")
+        self.assertTrue(ok)
+        self.assertTrue(seq[0][0].endswith("open/_pub/task/getOneTaskInfo"))
+        self.assertEqual(seq[0][1], {"jtToken": "TK"})
+        self.assertTrue(seq[1][0].endswith("open/_pub/task/openFinish"))
+        self.assertEqual(seq[1][1], {"cToken": "CT"})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -19,7 +19,8 @@ from __future__ import annotations  # Python 3.9 兼容：int | None 等 PEP604 
      POST /qwhdhub/api/mark/task/getTaskAward     领取
      服务端最小校验面 = 目标页 PV 到访 + Referer 头为该任务 jumpUrl + 停留 scanTime；
      前端 JS 计算的 sign/random 服务端并不校验，可省略。
-     跳转类任务（响应提示"特殊处理"）走 hlwyxhdhub 握手，见 open_finish_task()。
+     握手型任务（jumpUrl 指向 cmlive 直播/视频站或 hlwyxhdhub 活动页）：App 不调
+     finishTask，直接用 taskInfo 下发的 taskToken 去目标站握手再领奖，见 open_finish_task()。
 
   C. 抽奖消耗（diyLottery 体系）
      POST /qwhdhub/diyLottery/period/remain/<componentId>   余额与剩余次数（只读预检）
@@ -235,27 +236,79 @@ def run_lottery(s: requests.Session, referer: str, cfg: dict, dry_run: bool,
     return f"{head}，已抽 {len(prizes)} 次: {' / '.join(prizes)}", won_names
 
 
-def open_finish_task(cfg: ActConfig, task: dict) -> bool:
-    """跳转类任务握手：jumpUrl 自带 taskToken → 换 hlwyxhdhub 会话 →
-    getOneTaskInfo 取 cToken → 停留 scanTime → openFinish。
-    成功后由调用方回主站 getTaskAward 领奖。"""
+def _with_task_token(url: str, token: str) -> str:
+    """把 taskToken 拼到跳转页 URL，作为握手请求的 Referer。"""
+    if not url or "taskToken=" in url:
+        return url
+    sep = "&" if "?" in url else "?"
+    return f"{url}{sep}taskToken={token}"
+
+
+def _cmlive_open_finish(s: requests.Session, referer: str, ju: str,
+                        token: str) -> bool:
+    """cmlive 直播/视频站握手：advert/signIn/getOneTaskInfo → openFinish。
+
+    HAR 实证（2026-12-06）：任务 5257「看精彩视频」、5627「看直播0元领会员」
+    都是 taskType 10，taskInfo 下发 taskToken；App 不调 finishTask，而是带
+    JWT + Referer(含 taskToken) 到视频站握手，再回主站 getTaskAward 领奖。"""
+    opened = open_cmlive_session(s, referer)
+    if not opened:
+        return False
+    cs, jwt = opened
+    ref = _with_task_token(ju, token)
+    info = cmlive_post(cs, jwt, "/advert/signIn/getOneTaskInfo",
+                       {"taskToken": token}, ref)
+    obj = info.get("object") or {}
+    d = obj.get("data") or {}
+    ct = d.get("cToken")
+    if info.get("rtnCode") != "0" or obj.get("code") != "SUCCESS" or not ct:
+        return False
+    time.sleep(int(d.get("scanTime") or 0) + 1)
+    fin = cmlive_post(cs, jwt, "/advert/signIn/openFinish", {"cToken": ct}, ref)
+    fobj = fin.get("object") or {}
+    return (fin.get("rtnCode") == "0" and fobj.get("code") == "SUCCESS"
+            and bool(fobj.get("data")))
+
+
+def _hlwyxhd_open_finish(s: requests.Session, referer: str, token: str) -> bool:
+    """hlwyxhdhub 活动页握手：open/_pub/task/getOneTaskInfo → openFinish。
+
+    2026-12-06 实测：mark 会话（同一 JWT + wx.10086.cn 域 Cookie）可直接调用
+    hlwyxhdhub 的 open/_pub 接口，无需单独换 HLWHD 会话（原 exchange_session
+    走 OPEN_TASK_ENTRY 换票会失败）。"""
+    info = api_call(s, referer, "POST",
+                    "/hlwyxhdhub/api/open/_pub/task/getOneTaskInfo",
+                    {"jtToken": token})
+    d = info.get("data") or {}
+    ct = d.get("cToken")
+    if not ct:
+        return False
+    time.sleep(int(d.get("scanTime") or 0) + 1)
+    fin = api_call(s, referer, "POST",
+                   "/hlwyxhdhub/api/open/_pub/task/openFinish", {"cToken": ct})
+    return fin.get("code") == "SUCCESS"
+
+
+def open_finish_task(s: requests.Session, referer: str, task: dict,
+                     task_token: str = "") -> bool:
+    """跳转类任务握手：取 taskToken → getOneTaskInfo 换 cToken → 停留 scanTime
+    → openFinish。成功后由调用方回主站 getTaskAward 领奖。
+
+    taskToken 优先用调用方传入的（taskInfo.data.taskToken；HAR 里几个握手
+    任务的 jumpUrl 均不含 taskToken），否则退回从 jumpUrl 正则提取。
+    按跳转目标路由：cmlive 直播/视频站 → advert/signIn；其余 → hlwyxhdhub。
+    两种握手都复用传入的 mark 会话（同一 JWT 跨 hub 通用，无需再换票）。"""
     ju = str(task.get("jumpUrl") or "")
-    m = re.search(r"taskToken=([^&]+)", ju)
-    if not m:
+    token = (task_token or "").strip()
+    if not token:
+        m = re.search(r"taskToken=([^&]+)", ju)
+        token = m.group(1) if m else ""
+    if not token:
         return False
     try:
-        s2, ref2 = exchange_session(ActConfig(cfg, OPEN_TASK_ENTRY))
-        info = api_call(s2, ref2, "POST",
-                        "/hlwyxhdhub/api/open/_pub/task/getOneTaskInfo",
-                        {"jtToken": m.group(1)})
-        ct = (info.get("data") or {}).get("cToken")
-        scan = int((info.get("data") or {}).get("scanTime") or 0)
-        if not ct:
-            return False
-        time.sleep(scan + 1)
-        fin = api_call(s2, ref2, "POST",
-                       "/hlwyxhdhub/api/open/_pub/task/openFinish", {"cToken": ct})
-        return fin.get("code") == "SUCCESS"
+        if "cmlive" in ju or "v.cmcc-cs.cn" in ju:
+            return _cmlive_open_finish(s, referer, ju, token)
+        return _hlwyxhd_open_finish(s, referer, token)
     except Exception as e:
         log.debug("跳转任务握手失败: %s", e)
         return False
@@ -282,6 +335,23 @@ def run_mark_tasks(s: requests.Session, referer: str, cfg, dry_run: bool,
         d = info.get("data") or {}
         task_type = str(d.get("taskType") or "")
         scan = int(d.get("scanTime") or 0)
+        ttoken = str(d.get("taskToken") or "")
+
+        # 握手型任务：jumpUrl 指向 cmlive 直播/视频站或 hlwyxhdhub 活动页时，
+        # App 不调 finishTask，而是拿 taskInfo 下发的 taskToken 去目标站握手再领奖
+        # （2026-12-06 HAR 实证：5257/5627 走 cmlive advert/signIn，5785 走 hlwyxhdhub）。
+        if ttoken and ("cmlive" in ju or "hlwyxhdhub" in ju):
+            if open_finish_task(s, referer, t, ttoken):
+                aw = api_call(s, referer, "POST", "/qwhdhub/api/mark/task/getTaskAward",
+                              {"taskId": tid})
+                n = (aw.get("data") or {}).get("awardNum") if aw.get("code") == "SUCCESS" else "?"
+                log.info("[AI豆] %s +%s", t.get("taskName", tid), n)
+                got += 1
+                _bump(counter)
+            else:
+                skipped += 1
+            time.sleep(random.uniform(0.8, 1.8))
+            continue
 
         # 到访：仅 http(s) 目标页可 GET（小程序/deeplink 无页可访，直接试 finish）
         if ju.startswith("https://"):
@@ -311,7 +381,7 @@ def run_mark_tasks(s: requests.Session, referer: str, cfg, dry_run: bool,
             msg = r.get("msg") or ""
 
         if r.get("code") != "SUCCESS" and ("特殊处理" in msg or "openFinish" in msg):
-            if open_finish_task(cfg, t):
+            if open_finish_task(s, referer, t, ttoken):
                 r = api_call(s, referer, "POST", "/qwhdhub/api/mark/task/finishTask",
                              {"taskId": tid, "taskType": task_type})
 
@@ -382,6 +452,19 @@ def cmlive_get(cs: requests.Session, jwt: str, path: str, params: dict,
     try:
         r = cs.get(f"{CMLIVE_BASE}{path}", params=params,
                    headers=cmlive_headers(referer, jwt), timeout=30)
+        return r.json()
+    except ValueError:
+        return {"rtnCode": f"HTTP_{getattr(r, 'status_code', 0)}", "rtnMsg": "响应非 JSON"}
+    except requests.RequestException as e:
+        return {"rtnCode": "NETWORK_ERROR", "rtnMsg": str(e)}
+
+
+def cmlive_post(cs: requests.Session, jwt: str, path: str, body: dict,
+                referer: str) -> dict:
+    """视频站 POST（握手类接口）；网关异常按失败结构返回，不抛异常。"""
+    try:
+        r = cs.post(f"{CMLIVE_BASE}{path}", json=body,
+                    headers=cmlive_headers(referer, jwt), timeout=30)
         return r.json()
     except ValueError:
         return {"rtnCode": f"HTTP_{getattr(r, 'status_code', 0)}", "rtnMsg": "响应非 JSON"}
