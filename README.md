@@ -29,7 +29,7 @@
 
 | 活动 | 说明 | 每日收益 |
 |---|---|---|
-| 全国签到 | qwhdhub 每日 / 每月 / 群签、任务、秒杀 | 流量 + 话费券 |
+| 全国签到 | qwhdhub 每日 / 每月 / 群签、任务与 AI豆任务（握手型支持，第三方 App 跳转类不做）、秒杀 | 流量 + 话费券 |
 | 养成游戏签到 | BASS 连续签到，06:00 开放 | 600g → 900g → 1200g 累进 |
 | 每日奖励三档 | 阶段一 / 二 / 三，各间隔 60 分钟 | 750 饲料/天 |
 | 流量银行 | 浏览类任务 + 点数兑换 | 实测 352MB → 1.5GB |
@@ -43,7 +43,7 @@
 | 🚧 全球通签到 | `cmcc_qqt.py`：qqt 每日签到 + 严格条件补签（只补服务端明确标记可补、taskId 齐全的日期） | 签到奖励 / 补签 |
 | 🚧 幸运三日签 | `cmcc_coc.py --lucky3`：COC3 `task/accumulateSign`，先查今日是否已签，未签才签一次并回读；token 优先用配置的 `coc_user_token`，没有则用 `app_token` 现换（`userLoginV2`） | 累签进度（不抽奖、不领奖） |
 | 🚧 福建砍价 / 互助 | `cmcc_cut.py`：`recharge/every` 砍价与助力，需账号已有可砍卡券；Bearer 需抓包获取 | 话费 / 流量券 |
-| 领券中心 | `cmcc_voucher.py`：按券的开放时间领未领的免费券（话费券、流量券、活动券），重复领自动跳过 | 话费券 / 流量券（需先导入新鲜 HAR） |
+| 领券中心 | `cmcc_voucher.py`：默认只领免费无门槛券（话费券、活动券），重复领自动跳过；5GB/10GB「通用流量业务券」要花钱订购、充值/首充/开业务/助力类券有门槛，一律跳过（确需领取加 `--include-paid` / `--include-threshold`） | 免费话费券 / 流量券（需先导入新鲜 HAR） |
 | 🚧 全国评价送流量 | `cmcc_satisfaction.py`：满意度2026（集团渠道）点引导 → 评分 → 抽完赠送机会，中奖自动入账 | 2GB 流量日包 / 话费券（需 BASS Bearer） |
 | 🚧 漳州专属翻卡 | `cmcc_zhangzhou.py`：山海漳州·感恩四季（`flipcard/1026091528`）查机会 → `lotterySafely` 抽奖，中奖自动入账；仅限漳州移动号 | 5GB 流量包 |
 
@@ -343,6 +343,13 @@ python cmcc_seckill.py --config configs/3239.json             # 等下一场自�
 
 ## 功能详解
 
+### 签到页 AI豆任务（`cmcc_extra.py`）
+
+主签到之外还有一套 `mark/task` 任务：`taskList` 查待办（`status=0`）→ `finishTask` 上报 → `getTaskAward` 领取。服务端最小校验是目标页 PV 到访 + `Referer` 为任务跳转页 + 停留 `scanTime`；前端 JS 算的 sign/random 服务端不校验。
+
+- **握手型任务**：`jumpUrl` 指向 cmlive 直播/视频站（`v.cmcc-cs.cn`）或 `hlwyxhdhub` 活动页时，App 不调 `finishTask`，而是拿 `taskInfo.data.taskToken` 去目标站做 `getOneTaskInfo` → 停留 → `openFinish`，握手成功回主站领奖；两种握手复用同一份 mark 会话（JWT + `wx.10086.cn` Cookie），无需单独换票。
+- **第三方 App 跳转类任务不做**：这类任务要在第三方 App 里完成广告回测（归因上报），脚本无法也不模拟真实 App 行为，一律计入跳过；付费订购、关注、助力、消费类同理。
+
 ### 养成游戏签到
 
 `GET /sign/getSignInfo` 返回 `signBeginHour`（开放小时）与 `signDateList`（未来累进奖励），`GET /sign/doSign` 领取。断签会让 `cycleDay` 重置回 1，签到由每小时任务兜底。
@@ -404,11 +411,11 @@ python cmcc_seckill.py --config configs/3239.json             # 等下一场自�
 
 逆向自 `assets/main/index.js`：`playEnd` 的 `gameLevel` / `score` 为本地 AES-CBC 加密（key=`8cc70bf2a955c6bf`、iv=`1692bc56e8b783f4`、ZeroPadding、前拼 9 位随机字母），`score` 为星级（0~3）。关卡每次现读 `indexInfo.gameLevel`（`--level` 仅作兜底）。
 
-开启 `--tasks` 后：`taskType=2`（浏览/访问）先打开页面再 `doTask`，`taskType=3`（分享）直接 `doTask`，各 +200 金币；`taskType=1`（好友助力）支持自有账号互调 `help/{码}`（每对号每月限一次，状态记在 `gui_data/xxl_assist_state.json`）。拿到金币后自动将 `propType=12`（道具爱心）按 **200 金币/点**兑换体力（每日最多 20 次）。
+开启 `--tasks` 后：`taskType=2`（浏览/访问）先打开页面再 `doTask`，`taskType=3`（分享）直接 `doTask`，各 +200 金币；`taskType=1`（好友助力）支持自有账号互调 `help/{码}`（面板写「每天5次」，但同一对号每月只算一次，日额度只有换未配对的新号才用得掉；状态记在 `gui_data/xxl_assist_state.json`，本月号对用完后控制台明确提示）。拿到金币后自动将 `propType=12`（道具爱心）按 **200 金币/点**兑换体力（每日最多 20 次）。
 
 三个限制：
 1. 中奖由服务端抽奖池决定，与关卡/星级无关；「谢谢参与」会被过滤不记入台账。
-2. 每天基础 5 点体力（`dayLimit=100` 为假上限），可用金币兑换补充。
+2. 每天基础 5 点体力（`dayLimit=100` 为假上限），可用金币兑换补充；新号换完体力后当日可玩次数会**超过 5 局**，`--times 5` 是硬上限，加 `--auto-times`（策略 `xxl.auto_times=true`）就玩到体力/当日上限为止。`--times 0` 仍是「只做任务/兑换、不玩」。
 3. 体力不足时部分接口返回 `-100`，不代表 token 失效；脚本遇「体力」关键词或关卡未推进会提前停止。
 
 ### 优惠专区抽奖与手气红包
@@ -439,7 +446,7 @@ prize/list       prize/claim     assist/create  assist/detail  assist/do
 
 注意事项：
 1. **UA 必须带 App 标记** `leadeon/12.5.7/CMCCIT`（仅写 `leadeon/12` 会回 `2004 请前往中国移动App参与活动`）。
-2. **活动期与结束自动跳过**：环闽寻宝记活动已延期至 **2027-03-31**（服务端 `endTime` 为 `20270331235959`）。每轮运行前先查 `activity/status`，活动结束后（已过 `endTime` 或接口回 `7013 本期活动已结束`）程序会自动整段跳过（含多号互助力），新一期上线后自动恢复，无需改开关。骰子当日清零；「打开消息提醒」与空报好友助力一律不代报（`SKIP_TASKS`）；支持 `--mutual-assist` 多号真实互点助力（每号每天限助他人 1 次，且同一对号码每月限互相助力 1 次；状态按「月 + 号对」记在 `gui_data/xunbao_assist_state.json`，本月已互助的号对直接跳过，服务端回 `-100 当月不可为同一人助力` 也记为已做）；任一接口回 `401` 即判该号凭证失效并计入失败与提醒；「参与一起消消乐 / 参与天天大转盘」两个加骰子任务**按账号**判断，只有该号今天真玩成过消消乐（`gui_data/xxl_daily_state.json`）、本轮真抽过转盘才上报；「15元购10GB」等付费券包按 `common.PAY_WORDS` 归类为有门槛，不计入已得流量。
+2. **活动期与结束自动跳过**：环闽寻宝记活动已延期至 **2027-03-31**（服务端 `endTime` 为 `20270331235959`）。每轮运行前先查 `activity/status`，活动结束后（已过 `endTime` 或接口回 `7013 本期活动已结束`）程序会自动整段跳过（含多号互助力），新一期上线后自动恢复，无需改开关。骰子当日清零；「打开消息提醒」与空报好友助力一律不代报（`SKIP_TASKS`）；支持 `--mutual-assist` 多号真实互点助力（每号每天最多助他人 3 次，会换不同号对把日额度用满；同一对号码每月限互相助力 1 次，日额度刷新也不会解开月限制；状态按「月 + 号对」记在 `gui_data/xunbao_assist_state.json`，本月已互助的号对直接跳过，服务端回 `-100 当月不可为同一人助力` 也记为已做；所有号对都用完时控制台明确提示「每日3次额度刷新也用不上」，不再静默跳过）；任一接口回 `401` 即判该号凭证失效并计入失败与提醒；「参与一起消消乐 / 参与天天大转盘」两个加骰子任务**按账号**判断，只有该号今天真玩成过消消乐（`gui_data/xxl_daily_state.json`）、本轮真抽过转盘才上报；「15元购10GB」等付费券包按 `common.PAY_WORDS` 归类为有门槛，不计入已得流量。
 
 ```bash
 python cmcc_xunbao.py --dry-run          # 只查进度/骰子/任务/奖品

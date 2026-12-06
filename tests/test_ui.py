@@ -605,8 +605,8 @@ class TestHumanFacing(unittest.TestCase):
         self.assertIn('<div class="k">本日已得流量</div><div class="v">${dayFlow>=1024?', seg)
         self.assertIn('<div class="k">本日已得话费</div><div class="v">${fy(dayFee)}', seg)
         self.assertIn("const awToday=((STATE.awards||{}).today)||{}", seg)
-        # 宽屏 6 列排成一行，窄屏 @media 仍会把每对折成一行
-        self.assertIn(".kpis{display:grid;grid-template-columns:repeat(6,1fr)", self.html)
+        # 宽屏 5 列排成一行，窄屏 @media 仍会把每对折成一行
+        self.assertIn(".kpis{display:grid;grid-template-columns:repeat(5,1fr)", self.html)
         self.assertNotIn("daytag", self.html)   # 不再用标题小字
 
     def test_ledger_can_fold_and_filter(self):

@@ -172,6 +172,7 @@ def mutual_assist() -> None:
     """
     confs = sorted((BASE / "configs_fj").glob("*.json"))
     if len(confs) < 2:
+        print("  - 多号互助力：至少需要两个福建账号，跳过")
         return
     sessions = []
     for f in confs:
@@ -186,6 +187,7 @@ def mutual_assist() -> None:
         except Exception:
             continue
     if len(sessions) < 2:
+        print("  - 多号互助力：可用账号不足两个，跳过")
         return
     month = time.strftime("%Y-%m")
 
@@ -196,13 +198,24 @@ def mutual_assist() -> None:
         state = load_json(ASSIST_STATE, default={}) or {}
         changed = False
         print("\n多号互助力：")
+        fresh_pairs = [
+            (tag_a, tag_b)
+            for i, (tag_a, _) in enumerate(sessions)
+            for tag_b, _ in sessions[i + 1:]
+            if state.get(pair(tag_a, tag_b)) != month
+        ]
+        no_fresh_month = not fresh_pairs
+        if no_fresh_month:
+            print("  - 本月所有号对都已互点过，每日5次额度刷新也用不上"
+                  "（同一对号每月只能助力1次）")
         for owner, osess in sessions:
             others = [(h, hs) for h, hs in sessions if h != owner]
             pending = [(h, hs) for h, hs in others if state.get(pair(owner, h)) != month]
             pending_names = {h for h, _ in pending}
-            for h, _ in others:
-                if h not in pending_names:
-                    print(f"  - {h} 与 {owner} {month} 已互点，跳过")
+            if not no_fresh_month:
+                for h, _ in others:
+                    if h not in pending_names:
+                        print(f"  - {h} 与 {owner} {month} 已互点，跳过")
             if not pending:
                 continue
             sh = get_json(osess, "share/2")
@@ -313,7 +326,9 @@ def main() -> int:
                     help="只在读不到真实关卡时使用的兜底关卡号（不要日常填）")
     ap.add_argument("--star", type=int, default=3, choices=[0, 1, 2, 3],
                     help="星级 score，0~3，默认 3（满星）")
-    ap.add_argument("--times", type=int, default=5, help="本次玩几局，默认 5")
+    ap.add_argument("--times", type=int, default=5, help="本次玩几局，默认 5（--times 0 只做任务/兑换）")
+    ap.add_argument("--auto-times", action="store_true",
+                    help="玩到今日次数/体力用完为止，忽略 --times；金币换来的额外体力也能用掉")
     ap.add_argument("--gap", type=int, default=12, help="每局间隔秒数，默认 12（防频控）")
     args = ap.parse_args()
 
@@ -406,7 +421,11 @@ def main() -> int:
     if level is None:
         print("  读不到真实关卡，缓存也过期/缺失，也没有 --level 兜底 —— 本轮不猜关卡，避免白扣次数。")
         return 1
-    print(f"\n参数: level={level}  star={args.star}  times={args.times}  gap={args.gap}s")
+    # --times 是硬上限；新号用金币换的体力会让当日可玩次数超过 5，
+    # --auto-times 时改成玩到体力/次数自然用完，30 只是防止脚本卡死的兜底。
+    max_rounds = 30 if args.auto_times else args.times
+    times_desc = "自动（玩到不能玩）" if args.auto_times else str(args.times)
+    print(f"\n参数: level={level}  star={args.star}  times={times_desc}  gap={args.gap}s")
     print("提示: 中奖由服务端抽奖池决定，脚本不保证中奖；首抽大奖通常已用掉。\n")
 
     got = 0
@@ -415,7 +434,11 @@ def main() -> int:
     fail_streak = 0
     hard_fail = False   # 真失败（token/网关/参数），退出码 1
     soft_stop = False   # 预期内收尾（体力或次数用尽），退出码 0
-    for i in range(args.times):
+    for i in range(max_rounds):
+        if args.auto_times and isinstance(stamina, int) and stamina <= 0:
+            print(f"[{i + 1}] 体力已用完，停止（今日已玩 {today_play} 次）。")
+            soft_stop = True
+            break
         # 每局都现读关卡：上一局通关会 +1，写死关卡正是之前卡住的原因
         lv_now, home_now = current_level(s)
         if lv_now is not None:
@@ -527,11 +550,11 @@ def main() -> int:
                 hard_fail = True
                 break
 
-        if i < args.times - 1:
+        if i < max_rounds - 1:
             time.sleep(args.gap + random.uniform(-1, 2))
 
     print("\n" + "=" * 56)
-    print(f"本次实际提交 {played} 局（目标 {args.times}），中奖 {got} 次。")
+    print(f"本次实际提交 {played} 局（目标 {times_desc}），中奖 {got} 次。")
     # 收尾查奖品（需带 queryMonth，格式 YYYY-MM）
     month = time.strftime("%Y-%m")
     pr = post(s, "getMyPrizeList", {"queryMonth": month})

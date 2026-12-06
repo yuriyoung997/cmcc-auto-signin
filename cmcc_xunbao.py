@@ -138,8 +138,30 @@ def activity_ended():
     return False, ""
 
 
+# TASK_1501「好友助力（每日最多3次）」的 limitCount=3，periodKey=当天。
+# 服务端同一对号每月只能互 1 次，所以这个日额度只有换不同号对才用得掉。
+DAILY_ASSIST_LIMIT = 3
+
+
+def _assist_count(state, helper, day):
+    """这个号今天已经帮过几个号。
+
+    旧状态只有 quota:<号>=当天（或 <号>=当天），表示「今天帮过一次」，
+    按 1 次算；新状态 assist:<号>:<日期> 记真实次数，日额度内可帮多个号。
+    """
+    n = state.get(f"assist:{helper}:{day}")
+    if isinstance(n, int):
+        return n
+    return 1 if (state.get(f"quota:{helper}") == day or state.get(helper) == day) else 0
+
+
 def mutual_assist(dry_run=False):
-    """按号对记录当月助力，按助力者记录当天额度，返回遇到 401 的配置名。"""
+    """只挑本月没配过的号对，在每日额度内尽量多换组合换骰子。
+
+    服务端同一对号每月只能互 1 次（回 -100 当月不可为同一人助力），
+    重复助旧号对不涨骰子；「每日最多3次」必须换 3 个不同号才用得掉。
+    没有可用新号对时直接提示，不再静默跳过。
+    """
     targets = collect_targets()
     expired = set()
     if len(targets) < 2:
@@ -154,28 +176,44 @@ def mutual_assist(dry_run=False):
         state = load_json(ASSIST_STATE, default={}) or {}
         changed = False
         print(f"\n环闽寻宝 · 多号互助力（{len(sessions)} 个号）")
+        fresh_pairs = [
+            (tag_a, tag_b)
+            for i, (tag_a, _, _) in enumerate(sessions)
+            for tag_b, _, _ in sessions[i + 1:]
+            if state.get("|".join(sorted((tag_a, tag_b)))) != month
+        ]
+        no_fresh_month = not fresh_pairs
+        if no_fresh_month:
+            print(f"  - 本月所有号对都已互点过，每日{DAILY_ASSIST_LIMIT}次额度刷新也用不上"
+                  "（同一对号每月只能助力1次）")
         for hi, (helper, _hp, hapi) in enumerate(sessions):
             if helper in expired:
                 continue
-            quota_key = f"quota:{helper}"
-            # 旧状态只有助力者和日期，仍可用于当天的额度判断。
-            if state.get(quota_key) == day or state.get(helper) == day:
-                print(f"  - {helper} 今天已帮过，跳过")
+            count = _assist_count(state, helper, day)
+            if count >= DAILY_ASSIST_LIMIT:
+                print(f"  - {helper} 今日已帮 {count} 次，额度用完")
                 continue
             # 轮着挑被助力方，避免每次都帮同一个号
             owners = [s for j, s in enumerate(sessions) if j != hi]
             owners = owners[hi % len(owners):] + owners[:hi % len(owners)]
-            for owner, _op, oapi in owners:
-                pair_key = "|".join(sorted((helper, owner)))
-                if state.get(pair_key) == month:
-                    print(f"  - {helper} 与 {owner} {month} 已互点，跳过")
-                    continue
+            pending = [(owner, oapi) for owner, _op, oapi in owners
+                       if state.get("|".join(sorted((helper, owner)))) != month]
+            if not pending:
+                if not no_fresh_month:
+                    print(f"  - {helper} 本月已无可配对的新号，"
+                          f"今日额度 {count}/{DAILY_ASSIST_LIMIT} 用不上")
+                continue
+            for owner, oapi in pending:
+                if count >= DAILY_ASSIST_LIMIT:
+                    break
                 if owner in expired:
                     continue
+                pair_key = "|".join(sorted((helper, owner)))
                 tried += 1
                 if dry_run:
                     print(f"  [dry-run] {helper} 帮 {owner}")
-                    break
+                    count += 1
+                    continue
                 cr = oapi.call("assist/create")
                 if str(cr.get("code")) == "401":
                     print(f"  - {owner} token 失效（401），跳过")
@@ -195,10 +233,12 @@ def mutual_assist(dry_run=False):
                 if hr.get("ok"):
                     print(f"  ✓ {helper} 帮 {owner}（{owner} +1 骰）")
                     state[pair_key] = month
-                    state[quota_key] = day
+                    count += 1
+                    state[f"assist:{helper}:{day}"] = count
+                    state[f"quota:{helper}"] = day
                     changed = True
                     success += 1
-                    break
+                    continue
                 if code == "-100" and ("当月不可为同一人助力" in msg or "已接受过" in msg):
                     print(f"  - {helper} 与 {owner} 本月已互点，跳过")
                     state[pair_key] = month
@@ -206,7 +246,8 @@ def mutual_assist(dry_run=False):
                     continue
                 if "次数已用尽" in msg:
                     print(f"  - {helper} 今日助力次数已用尽")
-                    state[quota_key] = day
+                    state[f"assist:{helper}:{day}"] = DAILY_ASSIST_LIMIT
+                    state[f"quota:{helper}"] = day
                     changed = True
                     break
                 print(f"  ✗ {helper} 帮 {owner}: code={hr.get('code')} {msg[:30]}")

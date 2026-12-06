@@ -3502,6 +3502,28 @@ class TestAuditFixes11To16(unittest.TestCase):
         self.assertIn("--tasks", by_name["fj2.json"])
         self.assertIn("--skip-mutual", by_name["fj2.json"])
 
+    def test_run_xxl_passes_auto_times(self):
+        """新号金币换来的体力会超过 5 局，自动模式要把 --auto-times 透传给子进程。"""
+        calls = []
+
+        def fake_run(script, conf, args, timeout, **_kw):
+            calls.append((conf.name, list(args)))
+            return (conf.stem, True, 0.1, "ok")
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            (base / "configs_fj").mkdir()
+            (base / "configs_fj" / "fj1.json").write_text('{"phone":"13800001234"}', encoding="utf-8")
+            (base / "cmcc_xiaoxiaole.py").write_text("# stub\n", encoding="utf-8")
+            with mock.patch.object(run_all, "BASE", base), \
+                 mock.patch.object(run_all, "load_policy", return_value={"xxl": {"tasks": False}}), \
+                 mock.patch.object(run_all, "run_script", side_effect=fake_run), \
+                 redirect_stdout(io.StringIO()):
+                run_all.run_xxl(dry_run=False, times=5, auto_times=True)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("--auto-times", calls[0][1])
+        self.assertEqual(calls[0][1][calls[0][1].index("--times") + 1], "5")
+
     @unittest.skipUnless(HAS_CRYPTO, "需要 pycryptodome")
     def test_mutual_assist_uses_file_lock(self):
         locks = []
@@ -3556,6 +3578,28 @@ class TestAuditFixes11To16(unittest.TestCase):
             self.assertNotIn("tfj2", [s for s, _ in calls])
             st = json.loads(assist.read_text(encoding="utf-8"))
             self.assertEqual(list(st), ["fj1|fj3"])
+
+    @unittest.skipUnless(HAS_CRYPTO, "需要 pycryptodome")
+    def test_mutual_assist_reports_no_fresh_pairs(self):
+        """本月号对用完后明确提示，不再静默跳过。"""
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            (base / "configs_fj").mkdir()
+            for n in ("fj1", "fj2"):
+                (base / "configs_fj" / f"{n}.json").write_text(
+                    json.dumps({"bearer_token": "t" + n}), encoding="utf-8")
+            assist = base / "gui_data" / "xxl_assist_state.json"
+            assist.parent.mkdir(parents=True, exist_ok=True)
+            assist.write_text(json.dumps({"fj1|fj2": time.strftime("%Y-%m")}), encoding="utf-8")
+            calls = []
+
+            with mock.patch.object(XXL, "BASE", base), \
+                 mock.patch.object(XXL, "ASSIST_STATE", assist), \
+                 mock.patch.object(XXL, "get_json", side_effect=lambda *a, **k: calls.append(a)), \
+                 redirect_stdout(io.StringIO()) as out:
+                XXL.mutual_assist()
+            self.assertIn("本月所有号对都已互点过", out.getvalue())
+            self.assertEqual(calls, [])
 
     def test_awards_view_dup_consistency_and_load_awards_kind(self):
         now_s = datetime.now().strftime("%Y-%m-%d %H:%M:%S")

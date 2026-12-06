@@ -270,6 +270,7 @@ export function renderXunbao(){
     const ps=(a.last_prizes||[]);
     const tasks=(a.tasks||[]);
     const pend=tasks.filter(t=>!t.done).map(t=>t.name);
+    const free=ps.filter(n=>!hasThreshold(n)), gated=ps.filter(n=>hasThreshold(n));
     const badge=a.treasure_claim_required?html`<span class="badge warn">★ 宝箱待开</span>`
       :(a.dice>0?html`<span class="badge signed">可投 ${a.dice} 次</span>`:html`<span class="badge na">骰子用尽</span>`);
     return html`<article class="act-card compact">
@@ -277,9 +278,9 @@ export function renderXunbao(){
       <div class="act-line">第 <b>${seq}</b>/${total} 格 · 骰子 <b>${a.dice!=null?a.dice:'—'}</b> · 今日投 <b>${dayRolls}</b></div>
       <div class="pbar"><div class="pbar-fill ok" style="width:${pct}%"></div></div>
       ${pend.length?html`<div class="muted">待做任务：${pend.join('、')}</div>`:''}
-      ${ps.length?html`<details class="act-details"><summary>最近到手（${ps.filter(n=>!hasThreshold(n)).length}）</summary>
-        <div class="act-details-body">${ps.filter(n=>!hasThreshold(n)).map(n=>html`<div class="act-detail-row"><span>${n}</span></div>`)}
-          ${ps.some(hasThreshold)?html`<details class="act-details"><summary>有门槛（${ps.filter(hasThreshold).length}）</summary>${ps.filter(hasThreshold).map(n=>html`<div class="act-detail-row"><span>${n}</span></div>`)}</details>`:''}</div></details>`:''}
+      ${ps.length?html`<details class="act-details"><summary>最近到手（${ps.length}${gated.length?`，其中 ${gated.length} 有门槛`:''}）</summary>
+        <div class="act-details-body">${free.length?free.map(n=>html`<div class="act-detail-row"><span>${n}</span></div>`):html`<div class="muted">没有无门槛奖品</div>`}
+          ${gated.length?html`<details class="act-details"><summary>有门槛（${gated.length}）</summary>${gated.map(n=>html`<div class="act-detail-row"><span>${n}</span></div>`)}</details>`:''}</div></details>`:''}
     </article>`;
   })}</div>`);
 }

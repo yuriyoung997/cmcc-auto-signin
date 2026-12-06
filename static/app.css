@@ -292,8 +292,8 @@ details.guide ol,details.guide ul{margin:var(--sp-2) 0 var(--sp-1) 1.25rem}
 .skel-kpi{height:6.5rem}
 @keyframes shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
 
-/* ===== KPI 6 列网格（保留单测结构 + 视觉升级） ===== */
-.kpis{display:grid;grid-template-columns:repeat(6,1fr);gap:var(--sp-3);margin-bottom:var(--sp-4)}
+/* ===== KPI 5 列网格（保留单测结构 + 视觉升级） ===== */
+.kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:var(--sp-3);margin-bottom:var(--sp-4)}
 .kpi{
   background:var(--card);border:1px solid var(--line);border-radius:var(--radius-lg);
   padding:var(--sp-4);box-shadow:var(--shadow-sm);
@@ -639,6 +639,8 @@ select.inp{
 .act-metric .v small{font-size:var(--fs-12);font-weight:var(--fw-normal);color:var(--sub)}
 .act-details{border-top:1px solid var(--line);padding-top:var(--sp-2);font-size:var(--fs-12);color:var(--sub)}
 .act-details summary{cursor:pointer;color:var(--acc);user-select:none;min-height:var(--ctrl-h-sm);padding:var(--sp-1) 0;border-radius:var(--radius-sm)}
+.act-details summary:focus{outline:none}   /* 鼠标点开不画整行焦点框，键盘操作仍保留焦点环 */
+.act-details summary:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .act-details-body{margin-top:var(--sp-2);display:flex;flex-direction:column;gap:var(--sp-1)}
 .act-detail-row{display:flex;justify-content:space-between;gap:var(--sp-2)}
 
@@ -649,7 +651,10 @@ select.inp{
 .act-line{font-size:var(--fs-12);color:var(--sub)}
 .act-line b{color:var(--txt);font-variant-numeric:tabular-nums}
 .act-card.compact .pbar{margin:0;max-width:none}
-.act-cards>.act-card:has(details[open]){grid-column:1/-1}   /* 渐进增强：旧版 WebKitGTK 不支持也不影响可读性 */
+/* 只有展开的是带表格的明细（抽奖 / 流量银行）才占满整行，表格需要宽度；
+   纯文字明细（寻宝 / 消消乐）留在原位自然撑高，不因为点开一行就把整个网格重排。
+   渐进增强：旧版 WebKitGTK 不支持 :has 也不影响可读性 */
+.act-cards>.act-card:has(details[open] .tablewrap){grid-column:1/-1}
 details.bass-adv{border-top:1px solid var(--line);margin:var(--sp-2) 0}
 details.guide p{margin:0 0 var(--sp-2)}
 
@@ -673,6 +678,7 @@ details.guide p{margin:0 0 var(--sp-2)}
   .sidebar{width:10.75rem}
   .act-cards{grid-template-columns:1fr}
   .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .kpis>.kpi-sys{grid-column:1/-1}   /* 5 张卡在 2 列下会剩半行，凭证卡独占一行 */
   .strip{grid-template-columns:repeat(2,1fr)}
   .strip .cell:nth-child(2){border-right:none}
   .acct-body{grid-template-columns:1fr}
@@ -708,8 +714,9 @@ details.guide p{margin:0 0 var(--sp-2)}
   .acct-head,.acct-body .plat{padding-left:var(--sp-4);padding-right:var(--sp-4)}
   .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
   .phead .ops{width:100%}
-  /* KPI 两两成对，本月/本日流量、本月/本日话费、凭证/账号数，首屏信息效率翻倍 */
+  /* KPI 两两成对，本月/本日流量、本月/本日话费，凭证卡独占一行，首屏信息效率翻倍 */
   .kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--sp-2)}
+  .kpis>.kpi-sys{grid-column:1/-1}
   .kpi{padding:var(--sp-3)}
   .kpi .v{font-size:1.375rem}
   /* 福建子标签：单行横向滑动，不折成 4+2 两行 */

@@ -148,13 +148,14 @@ function resetEnv() {
   render();
 }
 
-test('1. pullState renders todo, 6 KPIs, account cards, ledger fold/filter', async () => {
+test('1. pullState renders todo, 5 KPIs, account cards, ledger fold/filter', async () => {
   resetEnv();
   store.state = null;
   await pullState();
 
   assert.ok(document.querySelector('#todoBox .todo'));
-  assert.equal(document.querySelectorAll('#sumbar .kpi').length, 6);
+  assert.equal(document.querySelectorAll('#sumbar .kpi').length, 5);
+  assert.equal(document.querySelector('#sumbar').textContent.includes('账号数'), false);
   assert.equal(document.querySelectorAll('#cards .acct').length, 1);
 
   // 8 data rows + 1 header row = 9

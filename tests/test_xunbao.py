@@ -227,34 +227,56 @@ class TestMutualAssist(unittest.TestCase):
         self.assertEqual(self.run_assist("2026-11-27")[0]["success"], 1)
         self.assertEqual(common.load_json(self.state), {
             "a|b": "2026-11", "quota:a": "2026-11-27",
+            "assist:a:2026-11-27": 1,
         })
         res, out = self.run_assist("2026-11-28")
         self.assertEqual(res["tried"], 0)
-        self.assertIn("已互点，跳过", out)
+        self.assertIn("本月所有号对都已互点过", out)
         self.assertEqual(sum(api.count("assist/create") for api in self.apis.values()), 1)
         self.assertEqual(self.run_assist("2026-12-01")[0]["success"], 1)
 
-    def test_legacy_day_only_state_still_applies(self):
+    def test_legacy_day_only_state_counts_toward_quota(self):
+        """旧 quota:<号>=当天 表示今天帮过一次，算额度但不挡新号对。"""
         self.state.write_text(json.dumps({"a": "2026-11-27", "b": "2026-11-27"}))
+        self.assertEqual(self.run_assist("2026-11-27")[0]["success"], 1)
+        self.assertEqual(common.load_json(self.state)["assist:a:2026-11-27"], 2)
         self.assertEqual(self.run_assist("2026-11-27")[0]["tried"], 0)
-        self.assertEqual(self.run_assist("2026-11-28")[0]["success"], 1)
+
+    def test_daily_quota_uses_as_many_fresh_pairs_as_possible(self):
+        """4 个号：同一天换不同号对，直到用满每日 3 次。"""
+        for tag, phone in (("c", "13900005678"), ("d", "13800008000")):
+            self.targets.append((tag, phone, tag))
+            self.apis[tag] = FakeApi({
+                "assist/create": [{"ok": True, "data": {"inviteToken": "tk"}}]})
+        res, out = self.run_assist("2026-11-27")
+        self.assertGreaterEqual(res["success"], 3)
+        self.assertEqual(self.apis["a"].count("assist/do"), 3)
+        self.assertEqual(common.load_json(self.state)["assist:a:2026-11-27"], 3)
+        for tag in ("b", "c", "d"):
+            self.assertEqual(common.load_json(self.state)["|".join(sorted(("a", tag)))], "2026-11")
 
     def test_monthly_rejections_are_cached_without_using_daily_quota(self):
-        self.targets.append(("c", "13900005678", "c"))
-        self.apis["c"] = FakeApi({"assist/create": [{"ok": True, "data": {"inviteToken": "tk"}}]})
         for msg in ("当月不可为同一人助力。", "本月已接受过"):
             with self.subTest(msg=msg):
-                self.state.write_text(json.dumps({"quota:b": "2026-11-27", "quota:c": "2026-11-27"}))
+                self.state.write_text(json.dumps({}))
                 self.apis["a"].script["assist/do"] = [
-                    {"ok": False, "code": -100, "msg": msg},
-                    {"ok": False, "code": -100, "msg": "您今日助力次数已用尽"},
-                ]
-                self.assertEqual(self.run_assist("2026-11-27")[0]["tried"], 2)
+                    {"ok": False, "code": -100, "msg": msg}]
+                res = self.run_assist("2026-11-27")[0]
+                self.assertEqual((res["tried"], res["success"]), (1, 0))
                 state = common.load_json(self.state)
                 self.assertEqual(state["a|b"], "2026-11")
-                self.assertEqual(state["quota:a"], "2026-11-27")
-                self.assertNotIn("a|c", state)
+                self.assertNotIn("quota:a", state)
+                self.assertNotIn("assist:a:2026-11-27", state)
                 self.assertEqual(self.run_assist("2026-11-27")[0]["tried"], 0)
+
+    def test_daily_exhaustion_marks_quota(self):
+        self.apis["a"].script["assist/do"] = [
+            {"ok": False, "code": -100, "msg": "您今日助力次数已用尽"}]
+        res, out = self.run_assist("2026-11-27")
+        self.assertEqual(res["tried"], 2)  # a 用尽；b 仍能帮 a
+        state = common.load_json(self.state)
+        self.assertEqual(state["assist:a:2026-11-27"], 3)
+        self.assertEqual(state["quota:a"], "2026-11-27")
 
     def test_assist_reports_expired_owner_and_helper(self):
         dead = {"ok": False, "code": "401"}

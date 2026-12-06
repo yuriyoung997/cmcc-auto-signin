@@ -17,7 +17,7 @@
 ### 1.2 保留现有功能与测试契约
 后续样式与结构改造不得破坏以下单测及冒烟测试契约（见 `tests/test_ui.py`、`tests/frontend/ui.test.mjs`、`tests/browser_smoke.py`）：
 - 8 个页面路由与 `data-p` / `#p-<page>` 结构（`dash`、`token`、`bass`、`seckill`、`games`、`sched`、`logs`、`settings`），以及福建活动 6 个子标签（`#bassTabs`）。
-- 总览首屏顺序：`#todoBox` → `#sumbar`（6 张 `.kpi` 卡片）→ `#cards` → `#awSum`（今日 2 项）/`#awTab`（默认折叠 8 条）→ `#effbar`/`#runtab`。
+- 总览首屏顺序：`#todoBox` → `#sumbar`（5 张 `.kpi` 卡片）→ `#cards` → `#awSum`（今日 2 项）/`#awTab`（默认折叠 8 条）→ `#effbar`/`#runtab`。
 - 根字号缩放机制：`html` 根 `font-size: 16 * ZOOM` 与 `--ui-scale`（`0.8` ~ `1.6`），所有布局与字号优先使用 `rem`。
 - 主题机制：`:root[data-theme="light"]` / `:root[data-theme="dark"]` 与 `localStorage['cmcc_theme']`。
 - 忙态控制：`.content .btn:not([data-nobusy])` 置灰、`#btnStop` 与 `#taskPillTop` 状态联动。

@@ -17,6 +17,10 @@ app_token 的 UID 寿命很短（约 30 分钟~11 小时），过期后需重新
 用法：
   python cmcc_voucher.py --config configs/4167.json           # 只查询
   python cmcc_voucher.py --config configs/4167.json --go      # 实际领券
+
+默认只领免费的无门槛券：5GB/10GB 的「通用流量业务券」要花钱订购，
+充值/首充/开业务/助力类的券有门槛，都默认跳过。
+确需领取时分别加 --include-paid / --include-threshold。
 """
 from __future__ import annotations
 
@@ -36,7 +40,7 @@ from Crypto.Cipher import AES
 from Crypto.Util.Padding import pad, unpad
 
 from cmcc_sign import Config, notify
-from common import _swallow, record_award
+from common import _swallow, is_paid_pack, record_award
 
 log = logging.getLogger("cmcc_voucher")
 
@@ -190,12 +194,48 @@ def coupon_query(session: requests.Session, cfg: Config) -> list[dict]:
     return rows
 
 
-def claimable(rows: list[dict], now: datetime | None = None) -> list[dict]:
-    """筛出当前已开放、未过期、且没领过的券。"""
+def coupon_amount(row: dict) -> str:
+    """券面额，如「0.2元」；话费券的 0.1/0.2 就看这个字段。"""
+    value = str(row.get("couponValue") or "").strip()
+    unit = str(row.get("unitName") or "").strip()
+    return f"{value}{unit}" if value and unit else (value or "")
+
+
+def is_paid_coupon(row: dict) -> bool:
+    """5GB / 10GB 的「通用流量业务券」要领就得花钱订购，不是白送的流量。
+
+    用户 2026-12-06：领券中心的 5GB、10GB 那些都要花钱，默认不领。
+    名字判定复用 common.is_paid_pack（「业务券」「N元购」等）。
+    """
+    return is_paid_pack(f"{row.get('cardName', '')} {row.get('cardInfo', '')}")
+
+
+# 要领或要用就得先充钱、开业务或拉好友的券，不是白拿的无门槛券。
+# 例：超值10元卡「首充50元送50元」、助力解锁 2GB「需邀请4位好友」。
+THRESHOLD_WORDS = ("门槛", "充值", "首充", "续费", "开通", "办理", "助力", "满")
+
+
+def is_threshold_coupon(row: dict) -> bool:
+    """有门槛的券（充值/首充/满额/开业务/助力）默认不领。
+
+    先去掉「无门槛」再判「门槛」，避免把无门槛话费券误杀。
+    """
+    text = f"{row.get('cardName', '')} {row.get('cardInfo', '')}".replace("无门槛", "")
+    return any(word in text for word in THRESHOLD_WORDS)
+
+
+def claimable(rows: list[dict], now: datetime | None = None,
+              include_paid: bool = False,
+              include_threshold: bool = False) -> list[dict]:
+    """筛出当前已开放、未过期、且没领过的券；付费券和有门槛券默认排除。"""
     stamp = (now or datetime.now()).strftime("%Y%m%d%H%M%S")
     out = []
     for row in rows:
         if not row.get("batchID"):
+            continue
+        if not include_paid and is_paid_coupon(row):
+            continue
+        if not include_threshold and is_threshold_coupon(row):
             continue
         if row["obtainEffTime"] and row["obtainEffTime"] > stamp:
             continue
@@ -222,20 +262,38 @@ def receive(session: requests.Session, cfg: Config, batch: dict) -> dict:
 
 # ---------------------------------------------------------------- 主流程
 
-def run(cfg: Config, go: bool) -> list[str]:
+def run(cfg: Config, go: bool, include_paid: bool = False,
+        include_threshold: bool = False) -> list[str]:
     uid = voucher_uid(cfg)
     if not uid:
         raise RuntimeError("找不到领券中心 UID：请重新抓包导入，或检查 app_token/voucher_uid")
     session = open_session(cfg, uid)
     rows = coupon_query(session, cfg)
-    ready = claimable(rows)
+    ready = claimable(rows, include_paid=include_paid,
+                      include_threshold=include_threshold)
+    paid_ids = {row["batchID"] for row in rows if is_paid_coupon(row)}
+    threshold_ids = {row["batchID"] for row in rows if is_threshold_coupon(row)}
     lines = [f"券池 {len(rows)} 张，未领且已开放 {len(ready)} 张"]
     ready_ids = {row["batchID"] for row in ready}
     for row in rows:
-        state = "待领" if row["batchID"] in ready_ids else "跳过"
+        if row["batchID"] in ready_ids:
+            state = "待领"
+        elif row["batchID"] in paid_ids and not include_paid:
+            state = "付费跳过"
+        elif row["batchID"] in threshold_ids and not include_threshold:
+            state = "有门槛跳过"
+        else:
+            state = "跳过"
+        amount = coupon_amount(row)
         lines.append(
-            f"  [{state}] {row['cardName']} {row['cardInfo']}"
+            f"  [{state}] {row['cardName']}{f' {amount}' if amount else ''} {row['cardInfo']}"
             f"（开放 {row['obtainEffTime']} 截止 {row['obtainExpTime']}）")
+    if not include_paid and paid_ids:
+        lines.append(
+            f"（{len(paid_ids)} 张流量业务券要花钱订购，默认不领；需要时加 --include-paid）")
+    if not include_threshold and threshold_ids:
+        lines.append(
+            f"（{len(threshold_ids)} 张券要充值/开业务/助力，默认不领；需要时加 --include-threshold）")
     if not go:
         lines.append("[dry-run] 未领券，加 --go 实际领取")
         return lines
@@ -267,6 +325,10 @@ def main() -> int:
     parser.add_argument("--config", default="config.json")
     parser.add_argument("--go", action="store_true", help="实际领券；默认只查询")
     parser.add_argument("--dry-run", action="store_true", help="仅查询（与默认相同）")
+    parser.add_argument("--include-paid", action="store_true",
+                        help="连 5GB/10GB 流量业务券一起领（这些要花钱订购，默认跳过）")
+    parser.add_argument("--include-threshold", action="store_true",
+                        help="连充值/首充/开业务/助力类券一起领（有门槛，默认跳过）")
     parser.add_argument("--no-notify", action="store_true", help="失败时不推送")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO,
@@ -276,7 +338,8 @@ def main() -> int:
         log.error("%s", error)
         return 1
     try:
-        for line in run(cfg, args.go and not args.dry_run):
+        for line in run(cfg, args.go and not args.dry_run, args.include_paid,
+                        args.include_threshold):
             print(line)
         return 0
     except Exception as exc:

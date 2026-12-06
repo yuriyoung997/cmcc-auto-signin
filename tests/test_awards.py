@@ -306,6 +306,13 @@ class TestPaidCoupon(unittest.TestCase):
             self.assertEqual(c["yuan"], 0.0, name)
             self.assertTrue(c["ignored"], name)
 
+    def test_traffic_business_coupon_is_paid(self):
+        """领券中心的 5GB/10GB「通用流量业务券」要花钱订购，不算到手、不进战报。"""
+        for name in ("10GB通用流量业务券", "7天5GB通用流量业务券"):
+            c = C.classify_award(name)
+            self.assertEqual(c["size_mb"], 0.0, name)
+            self.assertTrue(c["ignored"], name)
+
     def test_fee_coupon_with_price_not_treated_as_pack(self):
         """「1元话费券」开头的 1 元是**券面额**，不是售价，要照常计入。"""
         c = C.classify_award("1元话费券")

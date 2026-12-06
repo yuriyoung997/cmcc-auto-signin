@@ -214,8 +214,7 @@ export function renderKpiAndCards(){
     <div class="kpi kpi-flow" title="今天到手的流量，含签到 / 领奖 / 转盘"><div class="k">本日已得流量</div><div class="v">${dayFlow>=1024?html`${(dayFlow/1024).toFixed(2)}<small>GB</small>`:html`${dayFlow.toFixed(0)}<small>MB</small>`}</div><div class="c">今天到手（含抽奖）</div></div>
     <div class="kpi kpi-fee" title="无门槛话费券合计，话费手气红包不计入"><div class="k">本月已得话费</div><div class="v">${fy(feeYuan)}<small>元</small></div><div class="c">共 ${feeM} 张 · 历史 ${feeAll} 张 / ¥${fy(feeYuanAll)}</div>${spFee}</div>
     <div class="kpi kpi-fee" title="今天无门槛话费券合计，话费手气红包不计入"><div class="k">本日已得话费</div><div class="v">${fy(dayFee)}<small>元</small></div><div class="c">今日共 ${dayFeeCnt} 张无门槛券</div></div>
-    <div class="kpi kpi-sys"><div class="k">凭证可用</div><div class="v">${okTok}<small>/ ${accts.length} 份</small></div><div class="c">${noAcct?'还没有账号，先到「凭证与账号」新建':'每号两份（全国 + 福建）'}</div></div>
-    <div class="kpi kpi-sys"><div class="k">账号数</div><div class="v">${STATE.accounts.length}<small>个号码</small></div><div class="c">${noAcct?'导入抓包文件后凭证自动填入':'过期需重新抓包导入'}</div></div>`);
+    <div class="kpi kpi-sys"><div class="k">凭证可用</div><div class="v">${okTok}<small>/ ${accts.length} 份</small></div><div class="c">${noAcct?'还没有账号，先到「凭证与账号」新建':'每号两份（全国 + 福建）· 过期需重新抓包导入'}</div></div>`);
   // 运行记录统计条（分组渲染账号卡）
   setHtml('cards',(STATE.accounts||[]).map(g=>{
     const platEntries=Object.entries(g.plats||{});

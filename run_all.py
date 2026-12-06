@@ -686,7 +686,7 @@ def run_platform(key: str, confs: list, dry_run: bool, extra: list,
     return results
 
 
-def run_xxl(dry_run: bool, times: int) -> list:
+def run_xxl(dry_run: bool, times: int, auto_times: bool = False) -> list:
     """跑消消乐：每个 configs_fj 配置一局。
 
     关卡每次现读 indexInfo.gameLevel（写死关卡会让次数扣了、关卡不动）；
@@ -713,6 +713,10 @@ def run_xxl(dry_run: bool, times: int) -> list:
 
     def one(idx, conf):
         args = ["--star", str(star), "--times", str(times), "--gap", str(gap)]
+        if auto_times:
+            # 新号把金币换成体力后，当日可玩次数会超过 --times 的 5 局；
+            # 自动模式玩到体力/当日上限为止，不再把换来的体力留到过期。
+            args.append("--auto-times")
         if not dry_run and pol.get("tasks"):
             args.append("--tasks")
             if idx > 0:
@@ -970,6 +974,8 @@ def main():
                     help='传给 BASS 脚本的额外参数，写成 --extra="--roll"')
     ap.add_argument("--xxl", action="store_true", help="签完之后接着跑消消乐")
     ap.add_argument("--xxl-times", type=int, default=5, help="消消乐每个号玩几局，默认 5")
+    ap.add_argument("--xxl-auto-times", action="store_true",
+                    help="消消乐玩到体力/当日次数用完，忽略 --xxl-times（策略 xxl.auto_times 也可开）")
     ap.add_argument("--luck", action="store_true",
                     help="优惠专区：先做加次数任务，再把转盘次数抽完")
     ap.add_argument("--xunbao", action="store_true", help="环闽寻宝记：投掉现有骰子")
@@ -1187,7 +1193,9 @@ def main():
         results.extend(run_luck(args.dry_run, tasks=luck_tasks))
 
     if args.xxl:
-        results.extend(run_xxl(args.dry_run, args.xxl_times))
+        xxl_pol = policy.get("xxl") or {}
+        results.extend(run_xxl(args.dry_run, args.xxl_times,
+                               args.xxl_auto_times or bool(xxl_pol.get("auto_times", False))))
 
     # 寻宝放在转盘 / 消消乐之后：它的加骰子任务里有「参与天天大转盘」「参与一起消消乐」，
     # 只有这两件事**真做过**才允许上报换骰子，失败时宁可少拿也不空报。

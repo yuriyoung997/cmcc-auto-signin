@@ -61,6 +61,16 @@ class TestCrypto(unittest.TestCase):
         self.assertTrue(decoded[:13].isdigit())
 
 
+class TestAmount(unittest.TestCase):
+    def test_coupon_value_with_unit(self):
+        self.assertEqual(V.coupon_amount({"couponValue": "0.2", "unitName": "元"}), "0.2元")
+        self.assertEqual(V.coupon_amount({"couponValue": "0.1", "unitName": "元"}), "0.1元")
+
+    def test_missing_value_or_unit(self):
+        self.assertEqual(V.coupon_amount({"couponValue": "", "unitName": "元"}), "")
+        self.assertEqual(V.coupon_amount({}), "")
+
+
 class TestClaimable(unittest.TestCase):
     NOW = datetime(2026, 11, 28, 17, 0, 0)
 
@@ -87,6 +97,31 @@ class TestClaimable(unittest.TestCase):
         rows = [self.row(userObtainNum="2")]
         self.assertEqual(V.claimable(rows, self.NOW), [])
 
+    def test_paid_flow_business_coupon_skipped_by_default(self):
+        """5GB/10GB 流量业务券要花钱订购，默认不领（用户 2026-12-06）。"""
+        for name in ("10GB通用流量业务券", "7天5GB通用流量业务券"):
+            rows = [self.row(cardName=name)]
+            self.assertEqual(V.claimable(rows, self.NOW), [], name)
+
+    def test_paid_flow_business_coupon_can_be_requested(self):
+        rows = [self.row(cardName="10GB通用流量业务券")]
+        self.assertEqual(V.claimable(rows, self.NOW, include_paid=True), rows)
+
+    def test_threshold_coupons_skipped_by_default(self):
+        """首充 / 助力类券有门槛，默认不领。"""
+        for name, info in (
+            ("超值10元卡", "限时福利，首充50元送50元"),
+            ("【助力解锁】2GB流量月包券", "卡券兑换-2GB流量月包"),
+        ):
+            rows = [self.row(cardName=name, cardInfo=info)]
+            self.assertEqual(V.claimable(rows, self.NOW), [], name)
+            self.assertEqual(V.claimable(rows, self.NOW, include_threshold=True), rows, name)
+
+    def test_no_threshold_coupon_kept(self):
+        """「无门槛」不能被「门槛」误杀。"""
+        rows = [self.row(cardName="话费兑换券", cardInfo="无门槛话费兑换券")]
+        self.assertEqual(V.claimable(rows, self.NOW), rows)
+
 
 class TestFlow(unittest.TestCase):
     def cfg(self):
@@ -108,7 +143,7 @@ class TestFlow(unittest.TestCase):
         self.assertTrue(any("dry-run" in line for line in lines))
 
     def test_go_claims_and_records(self):
-        rows = [active_coupon()]
+        rows = [active_coupon(couponValue="0.2", unitName="元")]
         with mock.patch.object(V, "open_session"), \
              mock.patch.object(V, "coupon_query", return_value=rows), \
              mock.patch.object(V, "receive", return_value={"retCode": "000000", "retMsg": "成功"}), \
@@ -116,6 +151,28 @@ class TestFlow(unittest.TestCase):
             lines = V.run(self.cfg(), True)
         record.assert_called_once()
         self.assertTrue(any("[已领]" in line for line in lines))
+        self.assertTrue(any("0.2元" in line for line in lines))
+
+    def test_go_skips_paid_coupon_and_does_not_record(self):
+        """付费券既不领，也不进战报。"""
+        rows = [active_coupon(cardName="10GB通用流量业务券", cardInfo="含流量和视频会员周卡")]
+        with mock.patch.object(V, "open_session"), \
+             mock.patch.object(V, "coupon_query", return_value=rows), \
+             mock.patch.object(V, "receive") as receive, \
+             mock.patch.object(V, "record_award") as record:
+            lines = V.run(self.cfg(), True)
+        receive.assert_not_called()
+        record.assert_not_called()
+        self.assertTrue(any("付费跳过" in line for line in lines))
+
+    def test_go_skips_threshold_coupon(self):
+        rows = [active_coupon(cardName="超值10元卡", cardInfo="限时福利，首充50元送50元")]
+        with mock.patch.object(V, "open_session"), \
+             mock.patch.object(V, "coupon_query", return_value=rows), \
+             mock.patch.object(V, "receive") as receive:
+            lines = V.run(self.cfg(), True)
+        receive.assert_not_called()
+        self.assertTrue(any("有门槛跳过" in line for line in lines))
 
     def test_coupon_query_parses_encrypted_payload(self):
         detail = {"batchID": "2003300567425880064", "cardName": "1GB流量日包券",

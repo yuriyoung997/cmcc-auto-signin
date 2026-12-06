@@ -65,7 +65,7 @@ with sync_playwright() as p:
 
     has_acct = page.evaluate("()=>(__cmcc.state.raw_accounts||[]).length>0")
     check("待办条有内容", page.eval_on_selector("#todoBox", "e=>e.innerText.trim().length") > 10)
-    check("KPI 六张", page.eval_on_selector_all("#sumbar .kpi", "e=>e.length") == 6)
+    check("KPI 五张", page.eval_on_selector_all("#sumbar .kpi", "e=>e.length") == 5)
     check("定时任务表已建", page.eval_on_selector_all("#schedBox .stab tbody tr", "e=>e.length") == 3)
     if has_acct:
         check("账号卡渲染", page.eval_on_selector_all("#cards .acct", "e=>e.length") >= 1)
