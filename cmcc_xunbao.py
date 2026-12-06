@@ -25,7 +25,7 @@ cmcc_xunbao.py —— 福建移动「环闽寻宝记」自动化
 用法：
     python cmcc_xunbao.py                 # 所有福建账号：投完现有骰子
     python cmcc_xunbao.py --dry-run       # 只看进度/骰子/任务/奖品，不投
-    python cmcc_xunbao.py --key fj2       # 只跑某一个配置
+    python cmcc_xunbao.py --key 4167       # 只跑某一个配置
     python cmcc_xunbao.py --tasks         # 顺手上报「跳转类」任务换骰子（不含好友助力）
     python cmcc_xunbao.py --max 6         # 每号本次最多投 6 次
 """
@@ -573,7 +573,7 @@ def _run_activity(api, tag, phone_hint, args):
 
 def main():
     ap = argparse.ArgumentParser(description="环闽寻宝记")
-    ap.add_argument("--key", default=None, help="只跑某个 configs_fj 配置，如 fj2")
+    ap.add_argument("--key", default=None, help="只跑某个 configs_fj 配置，如 4167")
     ap.add_argument("--dry-run", action="store_true", help="只查进度，不投骰子")
     ap.add_argument("--tasks", action="store_true",
                     help="上报跳转类任务换骰子（不含好友助力）")

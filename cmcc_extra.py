@@ -91,7 +91,9 @@ ACTS = {
         # 抽奖次数 1 次/抽；服务端 consumeRestrictionType=1，仅周日开放。
         # 用户 2026-11-23 确认：追剧确实有此限制，不要放开 weekday=7。
         # （游戏币那个 weekday=6 是真误读，已删；两者不是一回事。）
-        "lottery": {"component": "4EC96l0-9btuobajC9Yu", "wallet_key": "remain",
+        # 同 game666：period/remain 的可用次数在 winRemain，remain 恒为 0。
+        # 原来误配成 remain，攒下的机会一直被当成余额 0 没抽（2026-12-06 实测）。
+        "lottery": {"component": "4EC96l0-9btuobajC9Yu", "wallet_key": "winRemain",
                     "cost": 1, "count_key": None, "weekday": 7,
                     "label": "追剧领福利"},
     },

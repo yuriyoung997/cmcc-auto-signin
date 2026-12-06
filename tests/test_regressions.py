@@ -1953,6 +1953,17 @@ class TestExtendedActivitiesWiring(unittest.TestCase):
         # 掼蛋是随时可抽，不该被 weekday/start_hour 卡住
         self.assertNotIn("weekday", lot)
 
+    def test_video_lottery_uses_win_remain(self):
+        """追剧领福利的可用次数也在 winRemain，不能再误配成 remain。
+
+        2026-12-06 HAR 与实测：period/remain 返回 {winRemain:4, remain:0}，
+        配成 remain 会让攒下的抽奖机会永远读成 0 白白浪费。
+        """
+        import cmcc_extra as EX
+        lot = EX.ACTS["video"]["lottery"]
+        self.assertEqual(lot["wallet_key"], "winRemain")
+        self.assertEqual(lot["cost"], 1)
+
     def test_game_coin_lottery_is_all_week(self):
         """游戏币抽奖全时段开放，不能被 weekday=6 卡住。
 

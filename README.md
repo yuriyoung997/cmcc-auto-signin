@@ -135,7 +135,7 @@ Windows 的 `cmd` 中没有 `cp`，请使用 `copy`：
 
 ```bat
 copy config.example.json    configs\3239.json     :: qwhdhub（全国签到）
-copy config_fj.example.json configs_fj\fj1.json   :: BASS（福建活动）
+copy config_fj.example.json configs_fj\3239.json   :: BASS（福建活动）
 ```
 
 填好后先做一次只读检查，确认凭证有效（看到 `2/2 成功` 即正常）：
@@ -242,7 +242,7 @@ Windows 推荐注册以下三个计划任务（已精简，原来的 8 个合并
 ### 命令行管理与注册
 
 ```bat
-python cmcc_fj.py --config configs_fj/fj1.json --daily-only   # 单号每日奖励
+python cmcc_fj.py --config configs_fj/3239.json --daily-only   # 单号每日奖励
 python run_all.py --daily-only                                 # 所有 BASS 账号每日奖励
 python run_all.py --keepalive                                  # 只试登录，不签到
 ```
@@ -389,7 +389,7 @@ python cmcc_seckill.py --config configs/3239.json             # 等下一场自�
 | `coupon_world` | 是否每天做一次「券来世界」访问任务（500 饲料），默认 `true` |
 | `sign_claim` | 全国签到后自动领取已达成的连签/累计签到奖励（如「5签5GB流量券」，不是空报），默认 `true`；保活任务不领 |
 
-手动单号喂到用完：`python cmcc_fj.py --config configs_fj/fj1.json --feed-all`（与 `--feed N` 互斥，可加 `--dry-run` 预览）。
+手动单号喂到用完：`python cmcc_fj.py --config configs_fj/3239.json --feed-all`（与 `--feed N` 互斥，可加 `--dry-run` 预览）。
 
 ### 到账台账（`gui_data/awards.json`）
 
@@ -451,9 +451,9 @@ prize/list       prize/claim     assist/create  assist/detail  assist/do
 ```bash
 python cmcc_xunbao.py --dry-run          # 只查进度/骰子/任务/奖品
 python cmcc_xunbao.py                    # 投掉现有骰子
-python cmcc_xunbao.py --key fj2 --tasks  # 顺手上报大转盘任务换骰子
+python cmcc_xunbao.py --key 4167 --tasks  # 顺手上报大转盘任务换骰子
 python cmcc_xunbao.py --mutual-assist    # 多号真实互点助力换骰子
-python cmcc_xunbao.py --key fj1 --invite # 生成好友助力链接
+python cmcc_xunbao.py --key 3239 --invite # 生成好友助力链接
 ```
 
 ---
@@ -465,16 +465,20 @@ python cmcc_xunbao.py --key fj1 --invite # 生成好友助力链接
 ### 刷新 qwhdhub
 
 1. 手机抓包，打开中国移动 App → 我的 → 签到领流量。
-2. 搜索 `appTokenLogin`，确认请求体中有 `"token": "JSESSIONID=…"`（若 App 已登录未触发该请求，脚本会自动从 `wx.10086.cn` 请求头 `x-token` 兜底提取，并通过 `/qwhdhub/api/mark/user/info` 的脱敏手机号匹配账号）。
-3. 导出 HAR 后通过控制台「凭证与账号 → 导入抓包文件」导入：
-   - **导入**：直接选择或拖拽 `.har` 文件。
-   - **自动查找**：自动扫描项目目录 / 下载目录 / 微信接收目录，按时间顺序落地并避免旧票据覆盖新票据；并立即执行一次实测登录验证。**导入成功、或 HAR 里一个凭证都没有时自动删除原抓包文件**（含微信接收目录里的只读文件）；找到凭证但实测/写入失败、或文件解析失败时保留以便重试。
+2. 在包里找到下面任一种**明文** qwhd 票据（文件导入和剪贴板粘贴都靠它，没有就不会写入）：
+   - 首选 `appTokenLogin` 请求体的 `"token": "JSESSIONID=…; UID=…; ticketID=…"`；
+   - App 已登录、没有触发 `appTokenLogin` 时，退而求其次看 `wx.10086.cn` 请求的 `x-token` 头，**值本身必须就是 `JSESSIONID=…` 票据**。如果 `x-token` 是密文（形如 `PgE96W5…` 的 base64 串），导入器不会识别，要先在 App 里退出该账号再重新登录、让 `appTokenLogin` 出现后重抓。
+   - 账号归属由 `/qwhdhub/api/mark/user/info` 响应里的脱敏手机号（如 `138****3239`）确认。`QWHD_SESSION_TOKEN` 这类 H5 会话 Cookie 不是 `app_token`，不会被导入。
+3. 导入方式二选一，走同一套校验，且都会立即实测登录一次，成功后才写入：
+   - **文件**：控制台「凭证与账号 → 导入抓包文件」，直接选择或拖拽 `.har` 文件。
+   - **剪贴板粘贴**：同一界面展开「没法传文件？直接粘贴 HAR 内容」，把**整份 HAR 文本**（以 `{"log"` 开头的完整 JSON，在抓包 App 里复制全文）粘进输入框，点「导入粘贴内容」。Docker / NAS / 手机浏览器没法传文件时用这个；只贴 Cookie / JSESSIONID 等零散字段不会接受。
+   - **自动查找**：自动扫描项目目录 / 下载目录 / 微信接收目录，按时间顺序落地并避免旧票据覆盖新票据。**导入成功、或 HAR 里一个凭证都没有时自动删除原抓包文件**（含微信接收目录里的只读文件）；找到凭证但实测/写入失败、或文件解析失败时保留以便重试。
 
 > **注意事项**：App 内切换账号会使另一个号的 `app_token` 失效，多号尽量分设备登录。`app_token` 为单次签发随机寿命（10 分钟 ~ 11 小时不等），且 `jwtToken` 单独无法通过登录校验，因此 qwhdhub 仍需定期抓包更新。
 
 ### 刷新 BASS
 
-抓包任意 `wap.fj.10086.cn` 请求的 `Authorization: Bearer <36位UUID>`，用 HAR 导入会自动按手机号归入 `configs_fj/fjN.json`。
+抓包任意 `wap.fj.10086.cn` 请求的 `Authorization: Bearer <36位UUID>`，用 HAR 导入会自动按手机号归入 `configs_fj/<尾号>.json`（如 `3239.json`、`4167.json`）。这是**账号级 BASS 平台票，跨活动通用**——灵宠、环闽寻宝、周三充值、满意度2026 共用一个 Bearer，不必从某个活动单独抓。
 
 **免抓包路线**（需手机蜂窝网络，不可用 WiFi）：
 
@@ -613,15 +617,15 @@ python pull_token_phone.py --save     # Android Termux
 python run_all.py --xxl                                         # 全部 + 消消乐
 python run_all.py --platform bass --dry-run                     # 仅 BASS 只读检查
 python run_all.py --log logs/daily.log                          # 同时写入按天轮转日志
-python cmcc_fj.py --config configs_fj/fj1.json --claim          # 领阶段奖励
-python cmcc_fj.py --config configs_fj/fj1.json --feed 3         # 喂养 3 次（每次 250 饲料）
-python cmcc_fj.py --config configs_fj/fj1.json --fb-tasks       # 流量银行任务（按周期门控）
-python cmcc_fj.py --config configs_fj/fj1.json --fb-tasks --fb-all  # 忽略周期强制尝试
-python cmcc_luck.py --key fj2 --dry-run                         # 抽奖：只查次数
-python cmcc_luck.py --key fj2                                   # 刷任务时默认跳过「请好友帮忙」
+python cmcc_fj.py --config configs_fj/3239.json --claim          # 领阶段奖励
+python cmcc_fj.py --config configs_fj/3239.json --feed 3         # 喂养 3 次（每次 250 饲料）
+python cmcc_fj.py --config configs_fj/3239.json --fb-tasks       # 流量银行任务（按周期门控）
+python cmcc_fj.py --config configs_fj/3239.json --fb-tasks --fb-all  # 忽略周期强制尝试
+python cmcc_luck.py --key 4167 --dry-run                         # 抽奖：只查次数
+python cmcc_luck.py --key 4167                                   # 刷任务时默认跳过「请好友帮忙」
 python cmcc_redpacket.py --mine --har 我的APP包.har             # 列我抽到的手气红包与实时分享码
 python cmcc_redpacket.py --har 拆包号的小程序包.har --go        # 真拆别人的红包（不可逆）
-python cmcc_xiaoxiaole.py --config configs_fj/fj1.json --detect-level --times 5
+python cmcc_xiaoxiaole.py --config configs_fj/3239.json --detect-level --times 5
 ```
 
 ---

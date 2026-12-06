@@ -2,8 +2,8 @@
 probe_fj.py —— 探测 BASS 平台各接口的返回结构（全部只读，不做任何改动）
 
 用法：
-    python probe_fj.py                          # 默认读 configs_fj/fj1.json
-    python probe_fj.py --config configs_fj/fj2.json
+    python probe_fj.py                          # 默认读 configs_fj/3239.json
+    python probe_fj.py --config configs_fj/4167.json
 """
 
 import argparse
@@ -55,7 +55,7 @@ def brief(o, depth=0):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--config", default="configs_fj/fj1.json")
+    ap.add_argument("--config", default="configs_fj/3239.json")
     args = ap.parse_args()
 
     cfg_path = BASE / args.config

@@ -59,4 +59,5 @@ probe_*.py
 
 # exe 旧版备份
 *.exe.bak-*
+*.exe.old
 har_analysis/

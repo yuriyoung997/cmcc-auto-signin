@@ -22,9 +22,9 @@ cmcc_xiaoxiaole.py —— 福建移动 BASS「消消乐」H5 小游戏（半自�
 依赖：pip install requests pycryptodome
 
 用法：
-  python cmcc_xiaoxiaole.py --dry-run --config configs_fj/fj2.json   # 只读看次数
-  python cmcc_xiaoxiaole.py --config configs_fj/fj2.json --level 63 --times 5
-  python cmcc_xiaoxiaole.py --config configs_fj/fj2.json --level 63 --times 5 --gap 15
+  python cmcc_xiaoxiaole.py --dry-run --config configs_fj/4167.json   # 只读看次数
+  python cmcc_xiaoxiaole.py --config configs_fj/4167.json --level 63 --times 5
+  python cmcc_xiaoxiaole.py --config configs_fj/4167.json --level 63 --times 5 --gap 15
 
 退出码（run_all.py 靠它判定成败并决定是否推送）：
   0 = 正常收尾，含「体力/次数用尽」这类预期内的停止
@@ -314,7 +314,7 @@ def prize_name(data) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="福建移动消消乐（半自动，慢速少量）")
-    ap.add_argument("--config", default="configs_fj/fj2.json", help="账号配置 json")
+    ap.add_argument("--config", default="configs_fj/4167.json", help="账号配置 json")
     ap.add_argument("--dry-run", action="store_true", help="只读看次数，不玩游戏")
     ap.add_argument("--tasks", action="store_true",
                     help="先做金币任务，再把金币自动换成体力（200 金币/点）")

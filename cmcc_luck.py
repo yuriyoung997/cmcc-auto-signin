@@ -24,7 +24,7 @@ token 说明：
 用法：
     python cmcc_luck.py                 # 所有 configs_fj 账号：刷任务 + 抽奖
     python cmcc_luck.py --dry-run       # 只看剩余次数和任务，不抽
-    python cmcc_luck.py --key fj2       # 只跑某一个配置
+    python cmcc_luck.py --key 4167       # 只跑某一个配置
     python cmcc_luck.py --no-tasks      # 不刷任务，只抽现有次数
     python cmcc_luck.py --report-assist # 显式上报「请好友帮忙」
     python cmcc_luck.py --max 5         # 每号最多抽 5 次
@@ -373,7 +373,7 @@ def run_one(tag, phone_hint, tok, args):
 
 def main():
     ap = argparse.ArgumentParser(description="优惠专区转盘抽奖")
-    ap.add_argument("--key", default=None, help="只跑某个 configs_fj 配置，如 fj2")
+    ap.add_argument("--key", default=None, help="只跑某个 configs_fj 配置，如 4167")
     ap.add_argument("--har", default=None, help="用 HAR 里的会话（兜底），不指定则读配置里的 bearer")
     ap.add_argument("--dry-run", action="store_true", help="只查状态，不做任务不抽奖")
     ap.add_argument("--no-tasks", action="store_true", help="不刷任务，只抽现有次数")
