@@ -20,7 +20,8 @@ import sys
 import time
 from pathlib import Path
 
-from common import (_swallow, api_get, api_post, app_base, emit_result, file_lock,
+from common import (_swallow, api_get, api_post, app_base, atomic_write_json,
+                    emit_result, file_lock, known_dead,
                     load_config as _load_config, load_json, make_session,
                     now_ms, record_award, setup_utf8, show, update_json)
 
@@ -49,9 +50,16 @@ EP = {
     "stage_prizes":   "/bass-cultivateGameServer/stage/getStagePrizes",
     "stage_receive":  "/bass-cultivateGameServer/stage/receiveStagePrize",
     "batch_feed":     "/bass-cultivateGameServer/stage/batchFeed",
+    # 2026-12-07 22:57 HAR 实证：App 尾料走单次 feed，每次 50 饲料 / 推进 50 进度。
+    # batchFeed 前端门禁 canBatchFeed() 要求「阶段剩余需求 ≥ 250」且「饲料 ≥ 250」，
+    # 否则服务端回 132「阶段所需喂养饲料大于喂养饲料」（一阶 4800/5000 剩 200 即触发）。
+    "single_feed":    "/bass-cultivateGameServer/stage/feed",
     # 2026-11-20 12:36 抓包新发现：阶段满时「继续喂养」= 放弃本阶奖品直接升下一阶
     "continuous_stage": "/bass-cultivateGameServer/stage/continuousStage",
     "lucky_bag":      "/bass-cultivateGameServer/luckyBag/nearTrigger",
+    # 2026-12-07 实证的「助力领饲料」互助链：share_help 拿 key，别人 help/help/{key}。
+    "share_help":     "/bass-cultivateGameServer/help/getShareHelpInfo",
+    "user_help":      "/bass-cultivateGameServer/help/getUserHelpInfo",
     "task_list":      "/bass-cultivateGameServer/task/getUserTasks",
     # 红包宝
     "hmxb_init":      "/bass-commonAreaServer/H5Api/hmxb/activity/init",
@@ -579,72 +587,100 @@ def receive_stage_prize(s, cfg, kind=None):
     return r, None, name
 
 
-def run_feed(s, cfg, args, res, prize_kind, key, track_daily):
-    """执行喂养（batchFeed 循环），返回喂成功的次数。
+def _stage_full(s, cfg, args, res, prize_kind):
+    """阶段已满：升阶（放弃奖品）或领本阶奖品。返回是否处理成功可继续喂。"""
+    if args.continue_stage:
+        pause()
+        cs = call(s, cfg, "continuous_stage")
+        if show("继续喂养升阶(放弃本阶奖品)", cs):
+            nxt = ((cs.get("data") or {}).get("stageInfo") or {}).get("stageName") or "下一阶"
+            print(f"     已升到 {nxt}，继续喂养")
+            return True
+        print("  -  升阶失败，停止喂养")
+        return False
+    pause()
+    rp, pid, pname = receive_stage_prize(s, cfg, prize_kind)
+    if show(_claim_label(pid), rp):
+        _got_prize(res, pname, cfg)
+        return True
+    # 全阶随机、无参请求，失败重试也是同一个请求，不刷两遍
+    print("  -  领阶段奖励失败，停止喂养")
+    return False
 
-    独立成函数是因为它有两个入口：常规流程（--feed）和每日奖励那一轮
-    （--daily-only 时由自动策略决定要不要顺带喂），两处逻辑必须完全一样。
+
+def run_feed(s, cfg, args, res, prize_kind, key, track_daily):
+    """执行喂养循环，返回喂成功的次数。
+
+    2026-12-07 22:57 HAR 实证两种投喂：
+      /stage/feed       每次 50 饲料、推进 50 进度；
+      /stage/batchFeed  每次 250 饲料、推进 250 进度，但前端 canBatchFeed()
+                        要求「阶段剩余需求 ≥ 250」且「饲料 ≥ 250」，
+                        否则服务端回 132「阶段所需喂养饲料大于喂养饲料」。
+    所以阶段尾料（剩余 < 250）必须改用单次 feed 喂完，再领奖升阶。
+    batchFeed 本身仍是正常资源消耗动作，非伪造行为。
     """
-    # ---------- 可选：喂养 ----------
-    # 抓包证实：GET /stage/batchFeed，无 body，一次耗 250 饲料 / 推进 250 阶段进度。
-    # 这是游戏内正常的资源消耗动作，非伪造行为。
     if args.feed > 0 or args.feed_all:
-        target = args.feed
         if args.feed_all:
-            # 「喂到用完」：轮数不用人填，按当前饲料算；循环里不足 250 仍会停手
             cur0 = call(s, cfg, "index_info")
             fodder0 = int(((cur0.get("data") or {}).get("fodderSurplus") or 0))
-            target = fodder0 // 250
-            print(f"  喂到用完：当前饲料 {fodder0} → 本轮喂 {target} 轮（每轮 250）")
-            if target <= 0:
-                print("  -  饲料不足 250，本轮不喂")
+            print(f"  喂到用完：当前饲料 {fodder0}，按每次 50/250 投喂直到不足 50")
+            if fodder0 < 50:
+                print("  -  饲料不足 50，本轮不喂")
                 return 0
+            target = None
+        else:
+            target = args.feed
         done = 0
         guard = 0
-        while done < target and guard < target * 3 + 3:
+        max_guard = (fodder0 // 50 * 2 + 20) if target is None else target * 3 + 3
+        while (target is None or done < target) and guard < max_guard:
             guard += 1
             cur = call(s, cfg, "index_info")
             fodder = int(((cur.get("data") or {}).get("fodderSurplus") or 0))
-            if fodder < 250:
-                print(f"  -  饲料不足 250（当前 {fodder}），停止喂养")
+            if fodder < 50:
+                print(f"  -  饲料不足 50（当前 {fodder}），停止喂养")
                 break
+            stc = call(s, cfg, "stage_info")
+            sd = stc.get("data") or {}
+            prog = int(sd.get("feedFodders") or 0)
+            need = int((sd.get("stageInfo") or {}).get("feedNeedFodderCount") or 5000)
+            remaining = need - prog
+            # 阶段已满：领奖 / 升阶（和 133 走同一条路）
+            if remaining <= 0:
+                if _stage_full(s, cfg, args, res, prize_kind):
+                    continue
+                break
+            use_batch = remaining >= 250 and fodder >= 250
+            ep = "batch_feed" if use_batch else "single_feed"
+            cost = 250 if use_batch else 50
+            label = f"喂养 {done+1}" + ("" if target is None else f"/{target}")
             # 阶段将满保护：这一喂会让进度打满时，未开 --auto-claim 就停手
             if not (args.auto_claim or args.continue_stage):
-                stc = call(s, cfg, "stage_info")
-                sd = stc.get("data") or {}
-                prog = int(sd.get("feedFodders") or 0)
-                need = int((sd.get("stageInfo") or {}).get("feedNeedFodderCount") or 5000)
-                if prog > 0 and prog + 250 >= need:
+                if prog + cost >= need:
                     print(f"  !  再喂一次阶段就满（{prog}/{need}），已停手。")
                     print(f"     去 App 手动喂这一手、顺手抓包看『选奖品』真实接口；")
                     print(f"     若信任当前接口可加 --auto-claim 让脚本自动领奖续喂。")
                     break
             pause(1.2, 1.0)
-            r = call(s, cfg, "batch_feed")
-            if show(f"喂养 {done+1}/{target}", r):
+            r = call(s, cfg, ep)
+            if show(label, r):
                 done += 1
                 continue
-            # 133 = 阶段进度已满，"请先选择阶段奖励或继续喂养"（不消耗次数）。
-            # 两条出路（2026-11-20 抓包实测）：
-            #   --continue-stage → continuousStage 放弃奖品直接升下一阶
-            #   否则            → receiveStagePrize 领本阶奖品
-            if str(r.get("code")) == "133":
-                if args.continue_stage:
-                    pause()
-                    cs = call(s, cfg, "continuous_stage")
-                    if show("继续喂养升阶(放弃本阶奖品)", cs):
-                        nxt = ((cs.get("data") or {}).get("stageInfo") or {}).get("stageName") or "下一阶"
-                        print(f"     已升到 {nxt}，继续喂养")
-                        continue
-                    print("  -  升阶失败，停止喂养")
-                    break
+            code = str(r.get("code"))
+            # 132 = 阶段剩余需求不足一次 batchFeed，退到单次 feed
+            if code == "132" and use_batch:
                 pause()
-                rp, pid, pname = receive_stage_prize(s, cfg, prize_kind)
-                if show(_claim_label(pid), rp):
-                    _got_prize(res, pname, cfg)
+                r2 = call(s, cfg, "single_feed")
+                if show(f"喂养 {done+1}(单次)", r2):
+                    done += 1
                     continue
-                # 全阶随机、无参请求，失败重试也是同一个请求，不刷两遍
-                print("  -  领阶段奖励失败，停止喂养")
+                print("  -  单次喂养失败，停止喂养")
+                break
+            # 133 = 阶段进度已满，"请先选择阶段奖励或继续喂养"（不消耗次数）。
+            if str(r.get("code")) == "133":
+                # --continue_stage → continuousStage 升阶；否则 receiveStagePrize 领奖
+                if _stage_full(s, cfg, args, res, prize_kind):
+                    continue
                 break
             break
         # 喂完重新查阶段进度
@@ -678,9 +714,13 @@ def run_feed(s, cfg, args, res, prize_kind, key, track_daily):
 
 
 def run_visit_tasks(s, cfg, res) -> bool:
-    """完成 UN_DO 的 VISIT/APP_VISIT 任务；无待做或全部成功返回 True。"""
+    """完成 UN_DO 的 VISIT/APP_VISIT/DO 任务；无待做或全部成功返回 True。"""
     # 抓包证实：任务完成只需 POST /task/doTask/{id}，body={appId,timestamp}，
     # 无停留时长/页面 token 等校验。等价于跳过真实浏览空报完成，故默认关闭。
+    # 2026-12-07 23:32 HAR 实证 DO 类型也能空报完成：
+    #   id=27 领取全球通礼包 (1000 饲料)、id=25 领取活跃礼包 (400 饲料)，
+    #   POST /task/doTask/27、/25 均回 code=0000，无需真领礼包。
+    # 不含 APP_RECHARGE（真充值）/ APP_NOTICE（真开推送）——真实操作不代做。
     pause()
     tl = call(s, cfg, "task_list")
     if not (tl["ok"] and isinstance(tl["data"], list)):
@@ -689,9 +729,9 @@ def run_visit_tasks(s, cfg, res) -> bool:
         return False
     targets = [t for t in tl["data"]
                if str(t.get("taskStatus")) == "UN_DO"
-               and t.get("completeType") in ("VISIT", "APP_VISIT")]
+               and t.get("completeType") in ("VISIT", "APP_VISIT", "DO")]
     if not targets:
-        print("  -  没有 UN_DO 的 VISIT 类任务")
+        print("  -  没有 UN_DO 的 VISIT/DO 类任务")
         return True
     all_ok = True
     for t in targets:
@@ -809,15 +849,97 @@ def run_fb_tasks(s, cfg, args, res, key, *, tasks=None) -> bool:
     return all_ok and res.get("token") == "ok"
 
 
+def _mask_phone(phone):
+    phone = str(phone or "")
+    return f"{phone[:3]}****{phone[-4:]}" if len(phone) >= 7 else phone
+
+
+def mutual_help():
+    """用 configs_fj 下的多个号互相点养成游戏的「助力领饲料」。
+
+    2026-12-07 实证：getShareHelpInfo 拿 helpSignKey → 另一个号
+    GET /help/help/{key} → 被助力号 +50 饲料、帮忙的号也 +50，helper 进
+    helpInfoList。服务端当天额度有限（超了回 1303「当天只能接受1次哦~」
+    或「您来晚了，已有其他好友接受了」），todaySurplusSecond 次日重置。
+    成功/已用尽的号对记进 gui_data/fj_help_state.json，避免反复白跑。
+    """
+    confs = sorted((BASE / "configs_fj").glob("*.json"))
+    if len(confs) < 2:
+        print("  - 养成互助：至少需要两个福建账号，跳过")
+        return
+    accounts = []
+    for f in confs:
+        if known_dead(f):
+            print(f"  {f.stem}：凭证今天已过期，不参与互助")
+            continue
+        cfg = load_json(f, default={}) or {}
+        if not cfg.get("bearer_token"):
+            continue
+        accounts.append((f.stem, cfg, new_session(cfg)))
+    if len(accounts) < 2:
+        print("  - 养成互助：可用账号不足两个，跳过")
+        return
+
+    print("\n养成互助（助力领饲料）：")
+    state_path = BASE / "gui_data" / "fj_help_state.json"
+    state = load_json(state_path, default={}) or {}
+    today = datetime.date.today().isoformat()
+    changed = False
+    for owner, ocfg, osess in accounts:
+        idx = call(osess, ocfg, "index_info")
+        if not (idx.get("ok") and (idx.get("data") or {}).get("openHelp")):
+            print(f"  - {owner}：openHelp=false（投喂未满 20 次），跳过")
+            continue
+        uh = call(osess, ocfg, "user_help")
+        helpers = {str(h.get("phone") or "")
+                   for h in ((uh.get("data") or {}).get("helpInfoList") or [])}
+        if len(helpers) >= 3:
+            print(f"  - {owner}：今日 3 个助力位已满，跳过")
+            continue
+        sh = call(osess, ocfg, "share_help")
+        key = (sh.get("data") or {}).get("helpSignKey")
+        if not key:
+            print(f"  - {owner}：取 helpSignKey 失败 code={sh.get('code')}")
+            continue
+        for helper, hcfg, hsess in accounts:
+            if helper == owner:
+                continue
+            if _mask_phone(hcfg.get("phone")) in helpers:
+                continue
+            pair = f"{owner}|{helper}|{today}"
+            if state.get(pair) == today:
+                continue
+            pause(0.6, 0.4)
+            r = api_get(hsess,
+                        f"{HOST}/bass-cultivateGameServer/help/help/{key}",
+                        params={"appId": hcfg.get("app_id", "0"), "timestamp": now_ms()})
+            msg = str(r.get("msg") or "")
+            if r.get("ok") and str(r.get("code")) == "0000":
+                print(f"  ✓ {helper} 帮 {owner}（双方各 +50 饲料）")
+                state[pair] = today
+                changed = True
+            elif str(r.get("code")) == "1303" or "今日" in msg or "已" in msg:
+                print(f"  - {helper}→{owner} 今日额度已用尽（服务端：{msg}）")
+                state[pair] = today
+                changed = True
+            else:
+                print(f"  ✗ {helper} 帮 {owner}: code={r.get('code')} msg={msg!r}")
+    if changed:
+        atomic_write_json(state_path, state)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true", help="只查状态，不做改动")
+    ap.add_argument("--mutual-help", action="store_true",
+                    help="多号互相点养成游戏「助力领饲料」（双方各 +50 饲料，当日额度有限）")
     ap.add_argument("--claim", action="store_true", help="额外领取阶段奖励")
     ap.add_argument("--roll", action="store_true", help="额外掷骰子（消耗次数）")
     ap.add_argument("--feed", type=int, default=0,
-                    help="喂养次数（每次耗 250 饲料、推进 250 阶段进度），0=不喂")
+                    help="喂养次数（每次耗 50~250 饲料，按阶段剩余自动选单次/批量），0=不喂")
     ap.add_argument("--feed-all", action="store_true",
-                    help="喂到饲料不足 250 为止：轮数按当前饲料自动算，不用手填。与 --feed 互斥")
+                    help="喂到饲料不足 50 为止：尾料不足 250 时自动改用单次 feed（50）。"
+                         "轮数按当前饲料自动算，不用手填。与 --feed 互斥")
     ap.add_argument("--tasks", action="store_true",
                     help="完成 UN_DO 的 VISIT 类任务（等价于空报浏览，默认关闭）")
     ap.add_argument("--coupon-world", action="store_true",
@@ -842,6 +964,10 @@ def main():
                          "状态查询（只读）仍会进行。手动执行只勾某项时用这个")
     ap.add_argument("--config", default="config_fj.json", help="配置文件路径")
     args = ap.parse_args()
+
+    if args.mutual_help:
+        mutual_help()
+        return 0
 
     cfg = load_config(BASE / args.config)
     key = Path(args.config).stem
@@ -990,7 +1116,8 @@ def main():
 
     if args.dry_run:
         if args.feed_all and res.get("fodder") is not None:
-            print(f"  喂到用完：按当前饲料 {res['fodder']} 计，会喂 {int(res['fodder']) // 250} 轮")
+            print(f"  喂到用完：按当前饲料 {res['fodder']} 计，"
+                  f"批量 {int(res['fodder']) // 250} 轮 + 尾料最多 {int(res['fodder']) % 250 // 50} 次单次")
         print("\n（--dry-run，到此为止，未做任何改动）")
         emit_result(res)
         return 0

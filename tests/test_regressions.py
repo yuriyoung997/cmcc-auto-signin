@@ -2715,25 +2715,38 @@ class TestUsabilityFixes(unittest.TestCase):
 # ======================================================================
 
 class TestFeedAll(unittest.TestCase):
-    def _call(self, fodder, calls):
+    def _call(self, fodder, calls, batch_code="0000", stage_prog=0):
+        """模拟真实投喂：batch 扣 250、single 扣 50，饲料不足 50 即停。"""
+        st = {"fodder": fodder}
+
+        def ok(code):
+            return str(code) in ("0", "0000")
+
         def fake_call(s, cfg, ep, **kw):
             calls.append(ep)
             if ep == "index_info":
-                return {"ok": True, "data": {"fodderSurplus": fodder}}
+                return {"ok": True, "data": {"fodderSurplus": st["fodder"]}}
             if ep == "stage_info":
-                return {"ok": True, "data": {"feedFodders": 0, "fodderSurplus": fodder,
+                return {"ok": True, "data": {"feedFodders": stage_prog,
                                              "stageInfo": {"feedNeedFodderCount": 5000,
                                                            "stageName": "一阶"}}}
+            if ep == "batch_feed":
+                if ok(batch_code):
+                    st["fodder"] -= 250
+                return {"ok": ok(batch_code), "code": batch_code, "msg": "模拟", "data": {}}
+            if ep == "single_feed":
+                st["fodder"] -= 50
+                return {"ok": True, "code": "0000", "data": {}}
             return {"ok": True, "code": "0", "data": {}}
         return fake_call
 
-    def _run_feed(self, fodder):
+    def _run_feed(self, fodder, **kw):
         import cmcc_fj as FJ
         calls = []
         args = types.SimpleNamespace(feed=0, feed_all=True,
                                      auto_claim=True, continue_stage=False)
         res = {"feeds": 0}
-        with mock.patch.object(FJ, "call", self._call(fodder, calls)), \
+        with mock.patch.object(FJ, "call", self._call(fodder, calls, **kw)), \
                 mock.patch.object(FJ, "pause", lambda *a, **k: None), \
                 redirect_stdout(io.StringIO()):
             n = FJ.run_feed(None, {}, args, res, "fee", "k", lambda *a, **k: None)
@@ -2741,18 +2754,35 @@ class TestFeedAll(unittest.TestCase):
 
     def test_rounds_computed_from_fodder(self):
         n, calls = self._run_feed(1000)
-        self.assertEqual(n, 4, "1000 饲料应喂 4 轮（每轮 250）")
+        self.assertEqual(n, 4, "1000 饲料应喂 4 轮 batchFeed（每轮 250）")
         self.assertEqual(calls.count("batch_feed"), 4)
+        self.assertEqual(calls.count("single_feed"), 0)
 
-    def test_leftover_below_250_not_fed(self):
+    def test_leftover_below_250_uses_single_feed(self):
         n, calls = self._run_feed(1249)
-        self.assertEqual(n, 4, "余 249 不够一轮，不该再喂")
+        self.assertEqual(n, 8, "1249 = 4×250 + 4×50 + 49，尾料应改用单次 feed")
         self.assertEqual(calls.count("batch_feed"), 4)
+        self.assertEqual(calls.count("single_feed"), 4)
+
+    def test_tail_feeds_when_remaining_below_250(self):
+        """阶段只剩 200（一阶 4800/5000）时，batchFeed 会回 132，应直接走单次 feed。"""
+        n, calls = self._run_feed(200, stage_prog=4800)
+        self.assertEqual(n, 4, "剩 200 应喂 4 次单次 feed（50/次）")
+        self.assertNotIn("batch_feed", calls)
+        self.assertEqual(calls.count("single_feed"), 4)
 
     def test_no_fodder_means_no_feed(self):
-        n, calls = self._run_feed(200)
+        n, calls = self._run_feed(49)
         self.assertEqual(n, 0)
         self.assertNotIn("batch_feed", calls)
+        self.assertNotIn("single_feed", calls)
+
+    def test_code132_falls_back_to_single_feed(self):
+        """batchFeed 回 132 时退到单次 feed，不中断整轮。"""
+        n, calls = self._run_feed(500, batch_code="132")
+        self.assertEqual(n, 10, "500 饲料全部走单次 feed")
+        self.assertEqual(calls.count("batch_feed"), 6, "饲料≥250 时才尝试 batch，回 132 后退单次")
+        self.assertEqual(calls.count("single_feed"), 10)
 
     def test_fodder_refreshed_after_feed(self):
         """喂完的余额要复核：stage_info 不带 fodderSurplus，留旧值会误导控制台。"""
@@ -3001,6 +3031,55 @@ class TestFeedMeet(unittest.TestCase):
                 FJ.handle_meet(None, {}, "test", res, dry_run=True)
                 self.assertNotIn("meet_received", res)
                 call.assert_called_once()  # 只查状态，未调 do_meet
+
+
+class TestVisitTaskWhitelist(unittest.TestCase):
+    """任务白名单：DO 空报完成，真充值/真开推送不代做。"""
+
+    TASKS = [
+        {"id": 21, "taskName": "查看套餐详情", "taskStatus": "UN_DO", "completeType": "VISIT"},
+        {"id": 27, "taskName": "领取全球通礼包", "taskStatus": "UN_DO", "completeType": "DO"},
+        {"id": 25, "taskName": "领取活跃礼包", "taskStatus": "UN_DO", "completeType": "DO"},
+        {"id": 20, "taskName": "当月充值任意金额", "taskStatus": "UN_DO", "completeType": "APP_RECHARGE"},
+        {"id": 19, "taskName": "开启APP消息推送", "taskStatus": "UN_DO", "completeType": "APP_NOTICE"},
+        {"id": 24, "taskName": "APP首页访问活动", "taskStatus": "RECEIVED", "completeType": "APP_VISIT"},
+    ]
+
+    def _run(self):
+        import cmcc_fj as FJ
+        posted = []
+        res = {"tasks": 0, "token": "ok"}
+
+        def fake_call(s, cfg, ep, **kw):
+            if ep == "task_list":
+                return {"ok": True, "code": "0000", "data": self.TASKS}
+            return {"ok": True, "code": "0", "data": {}}
+
+        def fake_post(s, cfg, path, **kw):
+            posted.append(path)
+            return {"ok": True, "code": "0000", "data": {}}
+
+        with mock.patch.object(FJ, "call", fake_call), \
+                mock.patch.object(FJ, "call_post", fake_post), \
+                mock.patch.object(FJ, "pause", lambda *a, **k: None), \
+                redirect_stdout(io.StringIO()):
+            ok = FJ.run_visit_tasks(None, {}, res)
+        return ok, posted, res
+
+    def test_do_tasks_are_reported(self):
+        ok, posted, res = self._run()
+        self.assertTrue(ok)
+        self.assertTrue(any(p.endswith("/task/doTask/27") for p in posted))
+        self.assertTrue(any(p.endswith("/task/doTask/25") for p in posted))
+        self.assertTrue(any(p.endswith("/task/doTask/21") for p in posted))
+
+    def test_recharge_and_notice_are_skipped(self):
+        ok, posted, res = self._run()
+        self.assertFalse(any(p.endswith("/task/doTask/20") for p in posted),
+                         "真充值不能代做")
+        self.assertFalse(any(p.endswith("/task/doTask/19") for p in posted),
+                         "真开推送不能代做")
+        self.assertEqual(res["tasks"], 3)
 
 
 class TestRotatingLogArchive(unittest.TestCase):
