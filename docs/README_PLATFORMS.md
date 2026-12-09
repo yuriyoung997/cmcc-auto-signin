@@ -175,7 +175,6 @@ CMCC_ENABLE_WIP='*' python run_all.py           # 全部开启（仅开发者使
 | `cut` | 福建砍价 |
 | `fjclock` | 天天打卡 |
 | `coc` | 周三充值日 7 日打卡 |
-| `wed` | 周三充值日 |
 | `qqt` | 全球通 |
 | `satisfaction` | 满意度 |
 | `flipcard` | 漳州翻卡 |

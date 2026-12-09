@@ -241,7 +241,9 @@ def exchange_session(cfg: Config, *, use_jwt_cache=True) -> tuple[requests.Sessi
             log.info("jwt 续期成功（未使用 app_token，凭证链已 %.1f 天）",
                      (time.time() - jwt_first_seen) / 86400)
         else:
-            log.info("jwt 续期失败(%s)，回落 appTokenLogin 引导", cand.get("msg"))
+            # 缓存 jwt 过期是常态（每次签到都可能是上一轮留下的旧票），
+            # 真正有信息量的是后面的 appTokenLogin 结果，这条降成 debug 免得每天刷屏。
+            log.debug("jwt 续期失败(%s)，回落 appTokenLogin 引导", cand.get("msg"))
 
     # ③ 回落：app_token 引导登录（首次配置或 jwt 失效后）
     if resp is None:

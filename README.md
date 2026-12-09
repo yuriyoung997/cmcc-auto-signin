@@ -47,7 +47,31 @@
 | 🚧 全国评价送流量 | `cmcc_satisfaction.py`：满意度2026（集团渠道）点引导 → 评分 → 抽完赠送机会，中奖自动入账 | 2GB 流量日包 / 话费券（需 BASS Bearer） |
 | 🚧 漳州专属翻卡 | `cmcc_zhangzhou.py`：山海漳州·感恩四季（`flipcard/1026091528`）查机会 → `lotterySafely` 抽奖，中奖自动入账；仅限漳州移动号 | 5GB 流量包 |
 
-> **登录态寿命**：所有链路的根是 `app_token`（`JSESSIONID=…`），寿命是服务端单次签发的随机值（实测 10 分钟 ~ 11 小时不等）。**目前没有可用的自动续期接口**：2026-12-04 复测缓存 jwt 与新鲜 app_token 两条路都返回「APP登录状态已过期」，`nguac/model/sso/jsession` 的 `authCode` 只用于灵犀 AI 聊天，不是续期口子。每个号需在有效期内重新抓包导入后再跑；福建 Bearer（`pageInit` 的 `sso.token`）无法由 `app_token` 换出，需单独抓。周三充值日（`cmcc_wed.py`，同属 🚧 开发中，`CMCC_ENABLE_WIP=wed` 开启）里的「7日打卡」由 `cmcc_wed.py` 负责（`signFinishTask` 上报首个待做打卡任务并回读），与 COC `dailyLoginEvent` 不是同一个活动。
+> **登录态寿命**：所有链路的根是 `app_token`（`JSESSIONID=…`），寿命是服务端单次签发的随机值（实测 10 分钟 ~ 11 小时不等）。**2026-12-04 复测**：缓存 jwt 与新鲜 app_token 两条换票路都返回「APP登录状态已过期」，`nguac/model/sso/jsession` 的 `authCode` 只用于灵犀 AI 聊天，不是续期口子；福建 Bearer（`pageInit` 的 `sso.token`）无法由 `app_token` 换出，需单独抓。周三充值日（`cmcc_wed.py`，2026-12-09 已转正、无需开关）里的「7日打卡」由 `cmcc_wed.py` 负责（`signFinishTask` 上报首个待做打卡任务并回读），与 COC `dailyLoginEvent` 不是同一个活动。
+>
+> **2026-12-09 新增**：App 原生 `refreshSession` 已打通（`cmcc_session.py`），但它**只校验会话、不延长寿命**：`python run_all.py --app-keepalive` 会在票仍有效时返回 SUCCESS，票一过点就返回「请重新登录」。前提是账号配置有 `xk`、且账号级 `device` 有设备指纹——两者都由 HAR 导入自动写入。qwhdhub 与本脚本共用同一张会话。
+> **边界（22:10 修正，推翻早先的「2 小时滑动续期」）**：计划任务 21:24:55 返回 SUCCESS、21:54:55 同一张票即判失效，间隔仅 30 分钟；结合 18:41（+25min）仍 SUCCESS、20:27（+2h11m）失效，硬过期落在 **55~85 分钟**，最可能是 **60 分钟固定 TTL**。所以「每 30 分钟跑一次」并不能续命，频率再高也没用；**停机或闲置约 1 小时就得补抓**。详见 `docs/reverse/SIGNATURE_CHAIN_FINDINGS.md` 第 8.8 节。
+>
+> **运行环境（重要）**：`--app-keepalive` 请求的是 `client.app.coc.10086.cn`，该站要求 TLS legacy renegotiation，只有 **Python 3.12+ / OpenSSL 3.2+** 提供 `ssl.OP_LEGACY_SERVER_CONNECT`；**Python 3.11 及以下会直接 SSLError**。签到、活动、jwt 换票等其余功能在 3.9+ 均可运行。项目内 `.venv`（3.12）建成后，`run_*.bat`、`run_gui.bat`、`build_exe.bat` 都会**自动优先使用它**（venv 不存在时静默回落系统 Python），因此打包出的 exe 内置解释器同样为 3.12，各入口行为一致。`requirements.txt` 已含 `cryptography`。
+>
+> 注册方式（每 30 分钟，用 venv 解释器，日志按天轮转）。先用 Python 3.12+ 建独立 venv，主流程的 3.9+ 环境不受影响：
+>
+> ```powershell
+> # 一次性：建 venv 并装依赖（uv 或官网安装的 3.12 均可）
+> uv python install 3.12
+> uv venv --python 3.12 .venv
+> .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+>
+> # 注册每 30 分钟续期任务
+> $py  = "<项目目录>\.venv\Scripts\pythonw.exe"
+> $arg = '"<项目目录>\run_all.py" --app-keepalive --log "<项目目录>\gui_data\app_keepalive.log"'
+> $act = New-ScheduledTaskAction -Execute $py -Argument $arg -WorkingDirectory "<项目目录>"
+> $trg = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Minutes 30) -RepetitionDuration (New-TimeSpan -Days 3650)
+> $set = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -MultipleInstances IgnoreNew
+> Register-ScheduledTask -TaskName "CMCC-AppKeepalive" -Action $act -Trigger $trg -Settings $set -Force
+> ```
+>
+> 注意：venv 的 `home` 指向创建它的基础解释器（uv 装的在 `%APPDATA%\uv\python`），该目录若被清理需重建 venv。`.venv/` 已在 `.gitignore` 内。
 
 > Windows 日常只需双击 `签到领福利.exe`，macOS / Linux / Docker 部署见下方「多平台支持」，其余章节用于排障与进阶配置。
 
@@ -98,6 +122,7 @@
 ### 从源码运行或使用计划任务
 
 1. 安装 Python 3.9+（64 位），安装时勾选 `Add Python to PATH`。
+   > 签到、活动、jwt 换票用 3.9+ 即可；**只有 `--app-keepalive`（App 原生票据续期）需要 Python 3.12+**，原因见上文「登录态寿命」的运行环境说明。
 2. 在项目目录地址栏输入 `cmd`，执行：
    ```bash
    pip install -r requirements.txt
@@ -206,26 +231,27 @@ dist\签到领福利.exe → 复制到项目根目录
 
 不同平台的后台调度由 `cmcc_platform/scheduler.py` 统一适配：Windows 走任务计划程序、macOS 走 `launchd`、Linux 走 `systemd --user`（无 systemd 时可用 cron 兜底）、Docker 走容器内调度循环（详见 [docs/README_PLATFORMS.md](docs/README_PLATFORMS.md)）。
 
-Windows 推荐注册以下三个计划任务（已精简，原来的 8 个合并/删除）：
+Windows 推荐注册以下四个计划任务（已精简，原来的 8 个合并/删除）：
 
 | 任务 | 时间 | 脚本 | 作用 |
 |---|---|---|---|
 | `MobileMorning` | 每天 **11:40** | `run_morning.bat` | `run_all.py --xxl --games --doumi --voucher --seckill --seckill-at 11:59:50`，一次跑完 qwhdhub + BASS + 签到 + 消消乐 + 拓展活动 + AI豆苗 + 领券 + 秒杀。秒杀脚本内部等到 11:59:50 抢 1 元话费券，全部共用一张新鲜票 |
 | `MobileDailyReward` | 每天 **00:00 起每小时**（长期重复） | `run_daily_reward.bat` | `run_all.py --daily-only`，补签到 + 领每日奖励三档 + 触发自动策略（喂养/转盘/寻宝/券来世界） |
 | `MobileMailWatch` | 每天 **00:00 起每 10 分钟**（长期重复） | `run_mail_watch.bat` | 凭证失效且当日未完成时查收 HAR 邮件并自动导入与补跑 |
+| `CMCC-AppKeepalive` | 每天 **00:00 起每 30 分钟**（长期重复） | 直接 `pythonw.exe` + `.venv` | `run_all.py --app-keepalive`，原地延长 App 原生 `JSESSIONID`，不签到、不推送。仅在电脑持续开机时有效（闲置超约 2 小时即失效，需补抓） |
 
 > **为什么精简**：探测类任务（票据寿命 / JWT 保活）只探状态、探到过期也没有动作，已随探测脚本一并移除；`MobileSessionRefresh`/`MobileSignIn`/`MobileSeckill`/`MobileGames`/`MobileVoucher` 原本拆成 5 个任务，但一张票能覆盖 11:40→12:00 的全部流程，秒杀脚本自身会等到点，合并成一个 `MobileMorning` 即可。**DailyReward 必须保留**：BASS 三档奖励间隔 60 分钟，单次只能领一档，且 BASS 票据按天有效不存在过期问题。
 
-> **每天抓一次包**：qwhdhub 的 `app_token` 寿命为服务端单次签发的随机属性（实测 10 分钟 ~ 11 小时不等）；jwt 链曾可自动续期，但 **2026-12-04 复测已失效**（见下文「为什么没有会话保活任务」），现在按票的有效期及时补抓。**11:30~11:40 抓包 → 立即发到监控邮箱**，`MobileMailWatch` 每 10 分钟扫描并自动导入；`MobileMorning` 11:40 启动，用同一张票跑完签到 → 消消乐 → 拓展 → 豆苗 → 领券 → 周三充值日 → 秒杀。票据从在 App 内抓包那一刻起算，久放不发等于白抓。若中途过期导致部分失败，你补一张新 HAR 后 MailWatch 会自动补跑一次。BASS（福建）使用 Bearer token，按天有效，无需每天抓包。
+> **抓一次包即可维持**：qwhdhub 的 `app_token` 是服务端单次签发的随机寿命（实测 10 分钟 ~ 11 小时不等）。**2026-12-09 的 `--app-keepalive` 只能校验、不能续命**（实测 30 分钟间隔即判失效，见下文「会话保活」），所以约 1 小时仍需补抓一次；**11:30~11:40 抓包 → 立即发到监控邮箱**，`MobileMailWatch` 每 10 分钟扫描并自动导入；`MobileMorning` 11:40 启动，用同一张票跑完签到 → 消消乐 → 拓展 → 豆苗 → 领券 → 周三充值日 → 秒杀。票据从在 App 内抓包那一刻起算，久放不发等于白抓。若中途过期导致部分失败，你补一张新 HAR 后 MailWatch 会自动补跑一次。BASS（福建）使用 Bearer token，按天有效，无需每天抓包。
 
-> **无黑窗口运行**：所有计划任务均通过 `pythonw.exe` + `run_hidden.py` 启动 bat，子进程带 `CREATE_NO_WINDOW`，桌面不会弹出控制台窗口。
+> **无黑窗口运行**：计划任务通过 `pythonw.exe` + `run_hidden.py` 启动 bat，子进程带 `CREATE_NO_WINDOW`，桌面不会弹出控制台窗口；`CMCC-AppKeepalive` 不经过 bat，直接用 `.venv\Scripts\pythonw.exe` 执行脚本，同样无窗口。
 
 ### 为什么需要 `MobileDailyReward`（每小时任务）
 
 1. 每日奖励三档（150 / 250 / 350 饲料）之间必须间隔 60 分钟，单次运行只能领一档，每小时轮询才能领齐全天 750 饲料（本地记录已领满时 1 秒退出）。
 2. BASS 签到 **06:00 才开放**（`signBeginHour=6`），奖励按连续签到累进（第 1 天 600g → 第 2 天 900g → 第 3 天 1200g），**断签一天即重置回 600g**。起始时间定在 `06:03` 而非 `06:00`，是为了避开整点数据刷新边界。
 
-### 为什么没有会话保活任务
+### 会话保活：jwt 单独续不了，App 原生票也只校验不续命
 
 `appTokenLogin` 请求体中同时包含 `jwtToken` 与 `token`。**2026-11-20 对照实验**已证伪「`jwtToken` 可免票据长期续期」的假设：
 
@@ -237,7 +263,9 @@ Windows 推荐注册以下三个计划任务（已精简，原来的 8 个合并
 
 **2026-12-01 曾复测「可续」**：服务端当时接受只带 `jwtToken`（`token` 留空）的登录，4 个全国账号当天全部续期成功（凭证链龄 1.7 ~ 11.5 天）。
 
-**2026-12-04 复测结论又失效**：`cmcc_sign.exchange_session` 用缓存 jwt（`use_jwt_cache=True`）和抓包里新鲜的 `JSESSIONID=…; ticketID=…` 两条路都返回 `appTokenLogin 失败: FAILED APP登录状态已过期`。另外 `nguac/model/sso/jsession` 的 `authCode` 经抓包追踪只作为 `authToken` 头用于灵犀 AI 聊天，与 qwhd 会话无关，**不是续期口子**。当前结论：**没有可用的自动续期，qwhdhub 仍需定期重新抓包更新**。服务端策略可能再变，续期失败时脚本会自动回落到 app_token 引导登录；过期检测交给 `MobileMailWatch` + 失败推送，补票由收到新 HAR 后自动补跑完成。下表是 11-20 当年的对照实验，仅供参考。
+**2026-12-04 复测结论又失效**：`cmcc_sign.exchange_session` 用缓存 jwt（`use_jwt_cache=True`）和抓包里新鲜的 `JSESSIONID=…; ticketID=…` 两条路都返回 `appTokenLogin 失败: FAILED APP登录状态已过期`。另外 `nguac/model/sso/jsession` 的 `authCode` 经抓包追踪只作为 `authToken` 头用于灵犀 AI 聊天，与 qwhd 会话无关，**不是续期口子**。
+
+**2026-12-09 结论（22:10 修正）**：`cmcc_session.py` 的 `refreshSession`（`run_all.py --app-keepalive`）确实能打到网关并拿到 `SUCCESS`，但**它只校验会话、不延长寿命**。计划任务 21:24:55 SUCCESS、21:54:55 同一张票即判失效，间隔只有 30 分钟；加上 18:41（+25min）仍成功、20:27（+2h11m）失效，硬过期落在 55~85 分钟，最可能是 **60 分钟固定 TTL**。所以「每 30 分钟续一次就能一直活着」不成立，**跑得再勤也救不活**；只能按约 1 小时的节奏补抓 HAR，过期检测交给 `MobileMailWatch` + 失败推送。此前「原地延长 / 约 2 小时闲置超时」的判断已作废（详见 `docs/reverse/SIGNATURE_CHAIN_FINDINGS.md` 第 8.8 节）。jwt 由这张根票现换，根票一死 jwt 同批失效。
 
 ### 命令行管理与注册
 
@@ -245,6 +273,7 @@ Windows 推荐注册以下三个计划任务（已精简，原来的 8 个合并
 python cmcc_fj.py --config configs_fj/3239.json --daily-only   # 单号每日奖励
 python run_all.py --daily-only                                 # 所有 BASS 账号每日奖励
 python run_all.py --keepalive                                  # 只试登录，不签到
+python run_all.py --app-keepalive                              # 只续 App 原生票据（需 xk + 设备指纹，Python 3.12+）
 ```
 
 建议直接在控制台「定时任务」页点击「一键配置全部」，等价 PowerShell 注册命令如下：
@@ -322,7 +351,7 @@ python cmcc_seckill.py --config configs/3239.json             # 等下一场自�
 
 - 每次 qwhdhub 签到成功后自动保存会话到 `gui_data/seckill_session_<尾号>.json`。
 - 秒杀脚本优先读取已保存会话（探活失败才回落到 `app_token` 重新登录）。
-- 会话建立后 2 小时硬过期（两次独立探测均在 120 分钟准时返回 `GOTO_LOGIN`），请求、带 jwt 或重访 SSO 链接均无法续期：
+- 会话建立后 2 小时硬过期（两次独立探测均在 120 分钟准时返回 `GOTO_LOGIN`），请求、带 jwt 或重访 SSO 链接均无法续期（根票 `app_token` 更短，约 60 分钟，见「会话保活」）：
 
 | 签到时刻 | 会话失效 | 覆盖 12:00？ |
 |---|---|---|
@@ -474,7 +503,9 @@ python cmcc_xunbao.py --key 3239 --invite # 生成好友助力链接
    - **剪贴板粘贴**：同一界面展开「没法传文件？直接粘贴 HAR 内容」，把**整份 HAR 文本**（以 `{"log"` 开头的完整 JSON，在抓包 App 里复制全文）粘进输入框，点「导入粘贴内容」。Docker / NAS / 手机浏览器没法传文件时用这个；只贴 Cookie / JSESSIONID 等零散字段不会接受。
    - **自动查找**：自动扫描项目目录 / 下载目录 / 微信接收目录，按时间顺序落地并避免旧票据覆盖新票据。**导入成功、或 HAR 里一个凭证都没有时自动删除原抓包文件**（含微信接收目录里的只读文件）；找到凭证但实测/写入失败、或文件解析失败时保留以便重试。
 
-> **注意事项**：App 内切换账号会使另一个号的 `app_token` 失效，多号尽量分设备登录。`app_token` 为单次签发随机寿命（10 分钟 ~ 11 小时不等），且 `jwtToken` 单独无法通过登录校验，因此 qwhdhub 仍需定期抓包更新。
+> **注意事项**：在 App 内切换账号会把该设备的本地会话覆盖成新号，旧票可能被服务端提前作废，多号尽量分设备登录、不要在同一个 App 里来回切。但**脚本侧不会因续期产生新会话**：`refreshSession` 实测不返回 Set-Cookie、`JSESSIONID` 不变，只是校验现有会话，多个号各自保存的配置互不干扰（这也是不要改用短信验证码登录的原因——80028/60012 是真登录，才会产生新会话）。
+
+> **多号正确姿势**（2026-12-09，22:10 修正）：一次抓包 → 导入时自动提取共享的 `xk` 与设备指纹 → 每个号各自导入自己的 `app_token`。**但票据约 60 分钟硬过期且无法续命**（见「会话保活」），所以多号长期运行仍需约每小时补一次 HAR；`--app-keepalive` 只能提前告诉你哪张票快死了，不能把它续活。
 
 ### 刷新 BASS
 

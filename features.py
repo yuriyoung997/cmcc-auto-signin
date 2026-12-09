@@ -7,7 +7,6 @@ WIP_FEATURES = {
     "cut": {"name": "福建砍价", "scripts": ["cmcc_cut.py"], "platforms": ["cut"]},
     "fjclock": {"name": "天天打卡", "scripts": ["cmcc_fj_clock.py"], "platforms": ["fjclock"]},
     "coc": {"name": "周三充值日 7 日打卡", "scripts": ["cmcc_coc.py"], "platforms": ["coc"]},
-    "wed": {"name": "周三充值日", "scripts": ["cmcc_wed.py"], "platforms": []},
     "qqt": {"name": "全球通", "scripts": ["cmcc_qqt.py"], "platforms": ["qqt"]},
     "satisfaction": {"name": "满意度", "scripts": ["cmcc_satisfaction.py"], "platforms": []},
     "flipcard": {"name": "漳州翻卡", "scripts": ["cmcc_flipcard.py", "cmcc_zhangzhou.py"], "platforms": []},

@@ -357,13 +357,14 @@ def test_remote_binding_requires_token(monkeypatch):
 # 5) WIP 门控不触碰周三充值日 / 晨间一站式
 # ======================================================================
 
-def test_wednesday_recharge_is_wip_gated(monkeypatch):
-    """周三充值日尚未真机验证，按用户决定归入开发中（CMCC_ENABLE_WIP=wed 可开启）。"""
+def test_wednesday_recharge_is_not_wip_gated(monkeypatch):
+    """2026-12-09 转正：周三充值日签到已实测通过（4167 打卡成功 → 今日已签）。
+
+    仍然没有独立平台入口（活动跟着签到页的票走，由晨间任务统一带 --wed），
+    但门控必须放开：不设 CMCC_ENABLE_WIP 也能跑。
+    """
     monkeypatch.delenv("CMCC_ENABLE_WIP", raising=False)
-    assert features.is_wip("wed") is True
-    assert features.blocked("wed") is True
-    assert run_all.run_wed(True) == []
-    monkeypatch.setenv("CMCC_ENABLE_WIP", "wed")
+    assert features.is_wip("wed") is False
     assert features.blocked("wed") is False
     assert "wed" not in run_all.PLATFORMS
 
