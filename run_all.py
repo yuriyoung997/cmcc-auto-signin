@@ -32,7 +32,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from common import (RotatingLog, Tee, app_base, atomic_write_json, child_cmd, file_lock,
+from common import (RotatingLog, Tee, account_configs, app_base, atomic_write_json, child_cmd, file_lock,
                     collect_notify_settings, load_awards,
                     load_json, load_policy, notify, notify_credentials, notify_once, parse_result,  # noqa: F401  测试用 mock.patch.object 按字符串引用 run_all.notify，须保留
                     stats_key, update_json, script_path)   # 导入即固定 UTF-8 输出
@@ -698,7 +698,7 @@ def run_xxl(dry_run: bool, times: int, auto_times: bool = False) -> list:
     if not script.exists():
         print("缺少 cmcc_xiaoxiaole.py，跳过消消乐")
         return results
-    confs = sorted(d.glob("*.json")) if d.exists() else []
+    confs = account_configs(d) if d.exists() else []
     if not confs:
         print("configs_fj 下没有配置，跳过消消乐")
         return results
@@ -772,7 +772,7 @@ def run_seckill(dry_run: bool, at: str = "") -> list:
     if not script.exists():
         print("缺少 cmcc_seckill.py，跳过秒杀")
         return results
-    confs = sorted(d.glob("*.json")) if d.exists() else []
+    confs = account_configs(d) if d.exists() else []
     if not confs:
         print("configs 下没有配置，跳过秒杀")
         return results
@@ -802,7 +802,7 @@ def run_seckill(dry_run: bool, at: str = "") -> list:
 def run_voucher(dry_run: bool) -> list:
     """领券中心：按券的开放时间领未领过的免费券。"""
     script = script_path("cmcc_voucher.py")
-    confs = sorted((BASE / "configs").glob("*.json"))
+    confs = account_configs(BASE / "configs")
     results = []
     if not script.exists() or not confs:
         print("缺少 cmcc_voucher.py 或 configs 下没有配置，跳过领券中心")
@@ -830,7 +830,7 @@ def run_wed(dry_run: bool) -> list:
     if blocked("wed"):
         return []
     script = script_path("cmcc_wed.py")
-    confs = sorted((BASE / "configs").glob("*.json"))
+    confs = account_configs(BASE / "configs")
     results = []
     if not script.exists() or not confs:
         print("缺少 cmcc_wed.py 或 configs 下没有配置，跳过周三充值日")
@@ -858,7 +858,7 @@ def run_xunbao(dry_run: bool, tasks: bool = False,
 
     消消乐查该账号的当天状态，转盘查该账号在本轮的成功记录。
     """
-    confs = sorted(PLATFORMS["bass"]["dir"].glob("*.json"))
+    confs = account_configs(PLATFORMS["bass"]["dir"])
     if not confs:
         print("环闽寻宝：没有福建账号，跳过。")
         return []
@@ -921,7 +921,7 @@ def run_luck(dry_run: bool, tasks: bool = True) -> list:
     tasks=True 时先刷「加抽奖次数」的任务（4 个任务实测能换 2 次），
     再把次数抽完；False 就是老行为，只花已有次数。
     """
-    confs = sorted(PLATFORMS["bass"]["dir"].glob("*.json"))
+    confs = account_configs(PLATFORMS["bass"]["dir"])
     if not confs:
         print("优惠专区抽奖：没有福建账号，跳过。")
         return []
@@ -989,6 +989,8 @@ def main():
     ap.add_argument("--no-notify", action="store_true", help="不推送失败告警")
     ap.add_argument("--keepalive", action="store_true",
                     help="只做 qwhdhub 会话保活（续期 jwt，不签到、不推送），用于定时任务")
+    ap.add_argument("--app-keepalive", action="store_true",
+                    help="只续期 App 原生会话（refreshSession，需配置 xk），不签到、不推送")
     ap.add_argument("--seckill", action="store_true",
                     help="签完之后接着跑签到秒杀（12:00 抢话费券）")
     ap.add_argument("--seckill-only", action="store_true",
@@ -1122,6 +1124,31 @@ def main():
     log = RotatingLog(args.log)
     if log.enabled:
         sys.stdout = Tee(log)
+
+    if args.app_keepalive:
+        # App 原生票据续期：自产签名头 + 标准 AES body，不依赖 so cipher。
+        # xk 是设备级凭证，可跨账号共用；每个账号的 app_token 仍需自身有效。
+        from cmcc_session import refresh_app_session
+        args.platform = "none"
+        args.no_notify = True
+        ok = total = 0
+        for conf in account_configs(BASE / "configs"):
+            cfg = load_json(conf)
+            if not cfg.get("xk") or not cfg.get("app_token"):
+                continue
+            total += 1
+            res = refresh_app_session(cfg)
+            stamp = time.strftime("%H:%M:%S")
+            if res["ok"]:
+                ok += 1
+                # 措辞必须是「仍有效」而不是「续期成功」：实测这个接口只做有效性
+                # 校验，并不延长会话寿命（见 docs/reverse/SIGNATURE_CHAIN_FINDINGS.md 8.8）。
+                print(f"[app-keepalive] {stamp} {conf.stem}: 会话仍有效")
+            else:
+                print(f"[app-keepalive] {stamp} {conf.stem}: {res['msg']}")
+        print(f"[app-keepalive] {time.strftime('%H:%M:%S')} 完成 {ok}/{total} 个账号")
+        return 0
+
     keys = ["qwhd", "bass"] if args.platform == "all" else (
         [] if args.platform == "none" else [args.platform])
     # 豆苗默认不进 all：它和 qwhd 共用 configs/，每次签到都跑会重复请求。
@@ -1154,7 +1181,7 @@ def main():
         if not d.exists():
             print(f"[{p['name']}] 目录不存在：{d}")
             continue
-        confs = sorted(d.glob("*.json"))
+        confs = account_configs(d)
         if key == "qqt":
             # 全球通是可选接入：只跑显式标记 global 且配了 qqt_access_token 的账号，
             # 否则每个号都会起一个必然跳过的子进程。普通账号一律排除。
@@ -1237,7 +1264,7 @@ def main():
     # 推送通道配置：战报和失败提醒都用它
     cfgs = []
     for key in keys:
-        for f in sorted(PLATFORMS[key]["dir"].glob("*.json")):
+        for f in account_configs(PLATFORMS[key]["dir"]):
             cfgs.append(load_json(f, {}))
     ch = collect_notify_settings(*cfgs)
 

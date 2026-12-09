@@ -31,8 +31,10 @@ from urllib.parse import urlsplit
 from Crypto.Cipher import AES
 from Crypto.Util.Padding import unpad
 
-from common import (_swallow, atomic_write_json, app_base, find_har_files, notify,
+from common import (_swallow, account_configs, atomic_write_json, app_base, find_har_files, notify,
                     seed_platform_stats, stats_key, update_json)
+from cmcc_session import (decrypt_req_body, device_profile_from_dict,
+                          xk_from_token)
 
 FJ_LUCK_INDEX = "https://wap.fj.10086.cn/bass-preferentialAreaServer/luck/index"
 BASS_UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 26_5 like Mac OS X) AppleWebKit/605.1.15 "
@@ -106,7 +108,7 @@ def _match_existing_phone(placeholder):
     if "XXXX" not in t:
         return ""
     pre, tail = t.split("XXXX", 1)
-    for f in sorted((BASE / "configs").glob("*.json")):
+    for f in account_configs(BASE / "configs"):
         ph = str(_read_json(f).get("phone") or "")
         if PHONE_RE.fullmatch(ph) and ph.startswith(pre) and ph.endswith(tail):
             return ph
@@ -159,6 +161,10 @@ def parse_har_text(text):
     # x-token 兜底：APP 已登录时不再发 appTokenLogin，但每个 wx.10086.cn 请求
     # 都带 x-token 头，里面就是同一张 App 票据（JSESSIONID=..; UID=..; ticketID=..）
     xtoken_fallback = {}
+    # App 原生会话 xk：任意带 x-token 的请求都能反解，设备级、跨账号共用
+    xk, xk_ts = "", ""
+    # App 设备指纹：refreshSession body 必填，且 UA 必须与指纹同源
+    device = {}
     # 脱敏号码线索：/qwhdhub/api/mark/user/info 的 nickName 形如 138****4167
     masked_hint = ""
 
@@ -169,6 +175,20 @@ def parse_har_text(text):
         hdr = _headers(req)
         origin = urlsplit(url)
         national = origin.scheme == "https" and origin.hostname == "wx.10086.cn"
+
+        # ---- App 原生会话 xk（refreshSession 自产签名用）----
+        entry_xk = xk_from_token(hdr.get("x-token", ""))
+        if entry_xk and ts >= xk_ts:
+            xk, xk_ts = entry_xk, ts
+
+        # ---- App 设备指纹（x-qen=2 的明文 body + 该请求 UA）----
+        if not device and str(hdr.get("x-qen") or "") == "2":
+            post = req.get("postData") or {}
+            prof = device_profile_from_dict(
+                decrypt_req_body(str(post.get("text") or "")),
+                str(hdr.get("user-agent") or ""))
+            if prof:
+                device = prof
 
         # ---- 领券中心：initMessage 给 UID，couponQry 给手机号 ----
         if origin.scheme == "https" and origin.hostname == VOUCHER_HOST:
@@ -373,7 +393,8 @@ def parse_har_text(text):
             "bass_candidates": candidates, "mobiles": sorted(mobiles),
             "voucher": voucher, "masked": masked_hint, "qqt": qqt,
             "qqt_seen": bool(qqt_events), "qqt_phones": sorted(qqt_phones),
-            "qqt_masked_seen": bool(qqt_masked_phones)}
+            "qqt_masked_seen": bool(qqt_masked_phones), "xk": xk,
+            "device": device}
 
 
 def _read_json(path):
@@ -416,7 +437,7 @@ def _fj_targets():
     d = BASE / "configs_fj"
     if not d.exists():
         return out
-    for f in sorted(d.glob("*.json")):
+    for f in account_configs(d):
         c = _read_json(f)
         ph = str(c.get("phone") or "")
         if PHONE_RE.fullmatch(ph):
@@ -489,6 +510,27 @@ def _mark_verified(key, field, report):
         report.append(f"✗ {key}：新票已保存，状态标记更新失败")
 
 
+def _save_device_profile(device, report):
+    """把抓包设备指纹落到 configs/_device.json，供 refreshSession 校验用。
+
+    设备级、跨账号共用；同时按 cid 归档一份，便于多设备时回溯。
+    """
+    if not device:
+        return
+    path = BASE / "configs" / "_device.json"
+    old = _read_json(path)
+    if old and old.get("cid") and old.get("cid") != device.get("cid"):
+        report.append("设备指纹从另一台设备更新；多设备场景请把 device 写进对应账号配置")
+    try:
+        _write_json(path, device)
+        cid = str(device.get("cid") or "unknown")[:8]
+        _write_json(BASE / "configs" / f"_device_{cid}.json", device)
+    except (OSError, RuntimeError, ValueError):
+        report.append("✗ 设备指纹写入失败，App 会话续期将无法通过校验")
+        return
+    report.append("已保存设备指纹（App 会话续期用）")
+
+
 def _same_phone(phone, observed):
     if PHONE_RE.fullmatch(observed):
         return phone == observed
@@ -517,7 +559,11 @@ def _import_national(parsed, report):
             "app_version_code": str(body.get("appVersionCode") or old.get("app_version_code") or "12.5.7"),
             "activity_id": old.get("activity_id") or "1021122301",
             "channel_id": old.get("channel_id") or "P00000109876",
+            "xk": parsed.get("xk") or old.get("xk", ""),
         }
+        # 设备指纹随账号绑定：多设备、多账号互不覆盖（共享 _device.json 仅作兜底）
+        if parsed.get("device"):
+            candidate["device"] = parsed["device"]
         try:
             _verify_national(candidate)
             _write_verified(path, old, "app_token", candidate)
@@ -561,7 +607,7 @@ def _known_phones():
     """
     out = set(_fj_targets())
     for directory in ("configs", "configs_fj"):
-        for f in sorted((BASE / directory).glob("*.json")):
+        for f in account_configs(BASE / directory):
             phone = str(_read_json(f).get("phone") or "")
             if PHONE_RE.fullmatch(phone):
                 out.add(phone)
@@ -626,7 +672,7 @@ def _import_bass(parsed, key, report):
 def _global_qqt_configs():
     """[(path, cfg)] —— configs/ 下手机号完整的配置，供全球通归属使用。"""
     out = []
-    for f in sorted((BASE / "configs").glob("*.json")):
+    for f in account_configs(BASE / "configs"):
         cfg = _read_json(f)
         if PHONE_RE.fullmatch(str(cfg.get("phone") or "")):
             out.append((f, cfg))
@@ -823,6 +869,7 @@ def apply(text, key=None, source_path=None):
         return _finish_with_source(["✗ 项目配置目录不可写"], source_path, False)
 
     report = []
+    _save_device_profile(p.get("device"), report)
     _import_national(p, report)
     _import_bass(p, key, report)
     _import_voucher(p, report)
