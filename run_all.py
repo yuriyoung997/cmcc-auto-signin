@@ -1141,8 +1141,8 @@ def main():
             stamp = time.strftime("%H:%M:%S")
             if res["ok"]:
                 ok += 1
-                # 措辞必须是「仍有效」而不是「续期成功」：实测这个接口只做有效性
-                # 校验，并不延长会话寿命（见 docs/reverse/SIGNATURE_CHAIN_FINDINGS.md 8.8）。
+                # 措辞用「会话仍有效」：它是滑动续期（每次清零空闲计时），但成功本身只
+                # 说明这一刻还没过期，不代表拿到了新票（见 docs/reverse 8.8 节）。
                 print(f"[app-keepalive] {stamp} {conf.stem}: 会话仍有效")
             else:
                 print(f"[app-keepalive] {stamp} {conf.stem}: {res['msg']}")
