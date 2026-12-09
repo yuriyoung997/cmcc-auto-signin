@@ -61,3 +61,10 @@ probe_*.py
 *.exe.bak-*
 *.exe.old
 har_analysis/
+
+# APK 逆向工作区（官方安装包 + 解包产物，体积大且含设备/账号相关配置，绝不入库）
+*.apk
+_reverse/
+out[0-9]/
+# 反编译产物索引（1.5MB 的类名/域名/深链表，可由 playbook 重新生成；结论文档仍入库）
+docs/reverse/data/

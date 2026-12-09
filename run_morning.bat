@@ -1,6 +1,7 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
+if exist "%~dp0.venv\Scripts" set "PATH=%~dp0.venv\Scripts;%PATH%"
 if not exist "logs" mkdir "logs"
 rem One-shot morning run: sign + xxl + games + doumi + voucher + wed + seckill.
 rem Seckill script waits internally until 11:59:50; one fresh HAR covers all.

@@ -30,7 +30,7 @@ import requests
 
 from cmcc_extra import api_call
 from cmcc_sign import Config, exchange_session, notify
-from common import app_base, load_json, update_json
+from common import account_configs, app_base, load_json, update_json
 
 log = logging.getLogger("cmcc_groupmark")
 
@@ -187,7 +187,7 @@ def run_one(cfg: Config, action: str, dry: bool) -> list[str]:
 
 
 def run_all(action: str, dry: bool) -> list[str]:
-    configs = sorted((app_base() / "configs").glob("*.json"))
+    configs = account_configs(app_base() / "configs")
     if not configs:
         raise ValueError("configs 下没有配置")
     lines = [f"组团共签 · {len(configs)} 个账号（{action}）"]

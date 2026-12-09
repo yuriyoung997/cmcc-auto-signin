@@ -1,6 +1,7 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
+if exist "%~dp0.venv\Scripts" set "PATH=%~dp0.venv\Scripts;%PATH%"
 if not exist "logs" mkdir "logs"
 rem Coupon center: claim free coupons that are already open and not claimed yet.
 rem --voucher-only: run only the coupon center, skip sign-in / seckill / games.

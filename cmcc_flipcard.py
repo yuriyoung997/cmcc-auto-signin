@@ -28,7 +28,7 @@ import requests
 
 from cmcc_extra import ActConfig, api_call
 from cmcc_sign import Config, exchange_session, notify
-from common import app_base, record_award
+from common import account_configs, app_base, record_award
 
 log = logging.getLogger("cmcc_flipcard")
 
@@ -102,7 +102,7 @@ def main() -> int:
                         format="%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
 
     go = args.go and not args.dry_run
-    paths = (sorted((app_base() / "configs").glob("*.json")) if args.all
+    paths = (account_configs(app_base() / "configs") if args.all
              else [Path(args.config)] if args.config else [])
     if not paths:
         parser.error("请指定 --config 或 --all")

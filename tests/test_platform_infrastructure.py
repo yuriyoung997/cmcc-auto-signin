@@ -25,6 +25,39 @@ def test_process_lock_prevents_lost_updates(tmp_path):
     assert common.load_json(path)["n"] == 60
 
 
+def test_file_lock_retries_open_permission_error(tmp_path, monkeypatch):
+    """Windows 并发新建 .lock 会被短时独占，open 抛 PermissionError 时必须重试。
+
+    压测 4 进程 × 15 次 update_json 跑 30 轮，曾有 3 轮 worker 在 open 阶段直接
+    失败（errno 13），表现为「n 只到 45」的偶发红。失败点不在 msvcrt.locking。
+    """
+    import builtins
+    path = tmp_path / "state.json"
+    real_open = builtins.open
+    calls = {"n": 0}
+
+    def flaky_open(file, *args, **kwargs):
+        if str(file).endswith(".lock") and calls["n"] == 0:
+            calls["n"] += 1
+            raise PermissionError(13, "another process holds the lock file")
+        return real_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", flaky_open)
+    with common.file_lock(path):
+        pass
+    assert calls["n"] == 1
+
+
+def test_account_configs_skips_metadata(tmp_path):
+    """`_device.json` 这类元数据不能被当成账号枚举（曾导致控制台多出账号）。"""
+    (tmp_path / "13800001234.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "_device.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "_device_62735b77.json").write_text("{}", encoding="utf-8")
+    names = [p.name for p in common.account_configs(tmp_path)]
+    assert names == ["13800001234.json"]
+    assert common.account_configs(tmp_path / "missing") == []
+
+
 def test_data_paths(monkeypatch, tmp_path):
     legacy = tmp_path / "old"
     legacy.mkdir()

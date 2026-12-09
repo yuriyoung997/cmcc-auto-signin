@@ -48,8 +48,8 @@ except ImportError:
     print("缺少 pycryptodome，请先运行：python -m pip install pycryptodome", file=sys.stderr)
     sys.exit(1)
 
-from common import (_swallow, app_base, atomic_write_json, file_lock, known_dead, load_json,
-                    record_award, setup_utf8)
+from common import (_swallow, account_configs, app_base, atomic_write_json, file_lock, known_dead,
+                    load_json, record_award, setup_utf8)
 
 setup_utf8()
 
@@ -170,7 +170,7 @@ def mutual_assist() -> None:
     成功过的「号对 + 月份」写进 gui_data/xxl_assist_state.json，下个月前直接跳过，
     不再白跑接口。截图里写「每天5次」是给 5 个不同好友的，自己两个号做不到。
     """
-    confs = sorted((BASE / "configs_fj").glob("*.json"))
+    confs = account_configs(BASE / "configs_fj")
     if len(confs) < 2:
         print("  - 多号互助力：至少需要两个福建账号，跳过")
         return

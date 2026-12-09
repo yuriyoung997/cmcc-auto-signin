@@ -37,7 +37,7 @@ import sys
 import time
 from datetime import datetime
 
-from common import (_swallow, api_get, api_post, app_base, atomic_write_json, file_lock, known_dead,
+from common import (_swallow, account_configs, api_get, api_post, app_base, atomic_write_json, file_lock, known_dead,
                     load_json, make_session, mask_phone, record_award, setup_utf8, update_json)
 
 setup_utf8()
@@ -100,7 +100,7 @@ def collect_targets(key=None):
     out = []
     if not CFG_DIR.exists():
         return out
-    for f in sorted(CFG_DIR.glob("*.json")):
+    for f in account_configs(CFG_DIR):
         if key and f.stem != key:
             continue
         if known_dead(f):

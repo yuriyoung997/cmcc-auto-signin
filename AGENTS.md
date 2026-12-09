@@ -18,5 +18,6 @@
 3. 不删除/削弱有效测试与安全校验；公共接口变更同步更新测试与本文件。
 4. 禁止提交真实手机号、Token、Cookie、HAR、账号配置、邮箱授权码；CI 不跑真实签到。
 5. 未在真机验证的平台功能须在 docs 中标记「未真机验证」，CI 通过不等于验证。
-6. 基线：`python -m pytest -q` 710 passed, 1 skipped；最低 Python 3.9。
-7. 涉及认证/安全边界的变更须经 Codex 审查。
+6. 基线：`python -m pytest -q` **950 passed, 1 skipped, 124 subtests**（项目 `.venv`，Python 3.12）；最低 Python 3.9，但 `run_all.py --app-keepalive` 需 3.12+（`ssl.OP_LEGACY_SERVER_CONNECT`）。
+7. 账号目录枚举一律用 `common.account_configs()`（自动跳过 `_` 开头的元数据如 `_device.json`），不要再写裸 `glob("*.json")`。
+8. 涉及认证/安全边界的变更须经 Codex 审查。

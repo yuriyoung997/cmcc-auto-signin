@@ -41,7 +41,8 @@ from pathlib import Path
 
 import requests
 
-from common import _swallow, app_base, known_dead, mask_phone, record_award, setup_utf8, update_json
+from common import (_swallow, account_configs, app_base, known_dead, mask_phone,
+                    record_award, setup_utf8, update_json)
 
 setup_utf8()
 
@@ -121,7 +122,7 @@ def collect_targets(key=None):
     out = []
     if not CFG_DIR.exists():
         return out
-    for f in sorted(CFG_DIR.glob("*.json")):
+    for f in account_configs(CFG_DIR):
         if key and f.stem != key:
             continue
         if known_dead(f):

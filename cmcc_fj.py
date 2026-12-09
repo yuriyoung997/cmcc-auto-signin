@@ -20,7 +20,7 @@ import sys
 import time
 from pathlib import Path
 
-from common import (_swallow, api_get, api_post, app_base, atomic_write_json,
+from common import (_swallow, account_configs, api_get, api_post, app_base, atomic_write_json,
                     emit_result, file_lock, known_dead,
                     load_config as _load_config, load_json, make_session,
                     now_ms, record_award, setup_utf8, show, update_json)
@@ -863,7 +863,7 @@ def mutual_help():
     或「您来晚了，已有其他好友接受了」），todaySurplusSecond 次日重置。
     成功/已用尽的号对记进 gui_data/fj_help_state.json，避免反复白跑。
     """
-    confs = sorted((BASE / "configs_fj").glob("*.json"))
+    confs = account_configs(BASE / "configs_fj")
     if len(confs) < 2:
         print("  - 养成互助：至少需要两个福建账号，跳过")
         return

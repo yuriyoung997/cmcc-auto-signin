@@ -39,7 +39,7 @@ import urllib.request
 from urllib.parse import urlparse, parse_qs
 from typing import NamedTuple
 
-from common import (PLAT_STATS_FIELDS, VERSION, _swallow, assert_safe_url, atomic_write_json,
+from common import (PLAT_STATS_FIELDS, VERSION, _swallow, account_configs, assert_safe_url, atomic_write_json,
                     child_cmd, known_dead, load_global_settings, load_policy, parse_result,
                     pushplus_token_ok, save_global_settings, save_policy,
                     seed_platform_stats, stats_key, swallowed_diagnostics, update_json)
@@ -366,7 +366,7 @@ def scan_accounts():
                            ("BASS", _data_root() / "configs_fj", "bearer_token")):
         if not d.exists():
             continue
-        for f in sorted(d.glob("*.json")):
+        for f in account_configs(d):
             cfg = load_json(f) or {}
             tok = str(cfg.get(field) or "")
             state = "empty" if (not tok or "<" in tok) else "filled"
@@ -1825,7 +1825,7 @@ def build_state():
         "stats": st,
         "eff": efficiency(),
         "task": {"running": RUNNER.running, "label": RUNNER.label},
-        "bass_files": [str(f.relative_to(_data_root())) for f in sorted((_data_root() / "configs_fj").glob("*.json"))] if (_data_root() / "configs_fj").exists() else [],
+        "bass_files": [str(f.relative_to(_data_root())) for f in account_configs(_data_root() / "configs_fj")] if (_data_root() / "configs_fj").exists() else [],
         "flowbank": _load_json_safe(_data_dir() / "flowbank_state.json"),
         "daily": _load_json_safe(_data_dir() / "daily_state.json"),
         "luck": _load_json_safe(_data_dir() / "luck_state.json"),

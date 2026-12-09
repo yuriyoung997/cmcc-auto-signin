@@ -153,6 +153,17 @@ def known_dead(conf) -> bool:
         return False
 
 
+def account_configs(d) -> list:
+    """账号配置列表：排除 `_` 开头的元数据文件（如 _device.json 设备指纹）。
+
+    账号目录里除了真账号还有 `_device.json`、`_device_<cid>.json` 这类
+    元数据；它们也被 `glob("*.json")` 命中过，被当成账号跑（--keepalive
+    显示 6 个账号）、被控制台列进账号页（用户因此把文件删了）。所有枚举
+    账号的地方都必须走这里，不要再各写一遍 glob。
+    """
+    return sorted(p for p in Path(d).glob("*.json") if not p.name.startswith("_"))
+
+
 def load_json(path, default=None):
     """读 json，文件缺失或损坏都返回默认值而不是抛异常。"""
     try:
@@ -162,6 +173,24 @@ def load_json(path, default=None):
         return json.loads(p.read_text(encoding="utf-8"))
     except Exception:
         return default if default is not None else {}
+
+
+def _open_lock_file(lock_path, deadline):
+    """打开锁文件；Windows 上并发新建同名文件会被短时独占（杀软/删除挂起），重试。
+
+    实测复现：4 进程 × 15 次 update_json 压 30 轮，3 轮有 worker 在
+    `open(lock_path, "a+b")` 直接 PermissionError(errno 13) —— 失败点在打开文件、
+    不在 msvcrt.locking，所以必须在这里重试，否则调用方丢掉整轮更新。
+    """
+    delay = 0.01
+    while True:
+        try:
+            return open(lock_path, "a+b")
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 0.2)
 
 
 @contextmanager
@@ -175,13 +204,13 @@ def file_lock(path, timeout=20.0):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     lock_path = path.with_name(path.name + ".lock")
-    fh = open(lock_path, "a+b")
+    deadline = time.monotonic() + timeout
+    fh = _open_lock_file(lock_path, deadline)
     try:
         fh.seek(0, os.SEEK_END)
         if fh.tell() == 0:
             fh.write(b"0")
             fh.flush()
-        deadline = time.monotonic() + timeout
         while True:
             try:
                 fh.seek(0)
@@ -1234,7 +1263,10 @@ class Tee:
         self.buf = ""
 
     def write(self, s):
-        self.term.write(s)
+        # pythonw 在计划任务的非交互会话里 sys.stdout 为 None，
+        # 此时只写日志文件，否则 write 会抛 AttributeError 让任务返回非 0。
+        if self.term is not None:
+            self.term.write(s)
         if self.log.enabled:
             self.buf += s
             while "\n" in self.buf:
@@ -1242,7 +1274,8 @@ class Tee:
                 self.log.write(line + "\n")
 
     def flush(self):
-        self.term.flush()
+        if self.term is not None:
+            self.term.flush()
         if self.log.enabled and self.buf:
             self.log.write(self.buf)
             self.buf = ""
