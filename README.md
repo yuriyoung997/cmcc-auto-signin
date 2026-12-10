@@ -50,11 +50,11 @@
 > **登录态寿命**：所有链路的根是 `app_token`（`JSESSIONID=…`），寿命是服务端单次签发的随机值（实测 10 分钟 ~ 11 小时不等）。**2026-12-04 复测**：缓存 jwt 与新鲜 app_token 两条换票路都返回「APP登录状态已过期」，`nguac/model/sso/jsession` 的 `authCode` 只用于灵犀 AI 聊天，不是续期口子；福建 Bearer（`pageInit` 的 `sso.token`）无法由 `app_token` 换出，需单独抓。周三充值日（`cmcc_wed.py`，2026-12-09 已转正、无需开关）里的「7日打卡」由 `cmcc_wed.py` 负责（`signFinishTask` 上报首个待做打卡任务并回读），与 COC `dailyLoginEvent` 不是同一个活动。
 >
 > **2026-12-09 新增**：App 原生 `refreshSession` 已打通（`cmcc_session.py`），**它是滑动续期，能延命**：`python run_all.py --app-keepalive` 每次调用都会把空闲计时清零。前提是账号配置有 `xk`、且账号级 `device` 有设备指纹——两者都由 HAR 导入自动写入。qwhdhub 与本脚本共用同一张会话。
-> **边界（23:30 定稿，三次实测）**：空闲窗口 **< 30 分钟**（最可能 28~30 分钟，与 App 侧 28 分钟节奏吻合）。实测 22:09 的票每 2 分钟续一次，连续 76 分钟不掉线；而 21:24→21:54 恰好 30 分钟就判失效、18:41 之后空 1h46m 也判失效——**失败原因是间隔太长，不是接口不续命**。所以定时任务要 **≤ 15 分钟**一次，30 分钟会踩线翻车。详见 `docs/reverse/SIGNATURE_CHAIN_FINDINGS.md` 第 8.8 节。
+> **边界（23:30 定稿，三次实测）**：空闲窗口 **< 30 分钟**（最可能 28~30 分钟，与 App 侧 28 分钟节奏吻合）。实测 22:09 的票每 2 分钟续一次，连续 76 分钟不掉线；而 21:24→21:54 恰好 30 分钟就判失效、18:41 之后空 1h46m 也判失效——**失败原因是间隔太长，不是接口不续命**。所以定时任务要 **≤ 15 分钟**一次，30 分钟会踩线翻车。
 >
 > **运行环境（重要）**：`--app-keepalive` 请求的是 `client.app.coc.10086.cn`，该站要求 TLS legacy renegotiation，只有 **Python 3.12+ / OpenSSL 3.2+** 提供 `ssl.OP_LEGACY_SERVER_CONNECT`；**Python 3.11 及以下会直接 SSLError**。签到、活动、jwt 换票等其余功能在 3.9+ 均可运行。项目内 `.venv`（3.12）建成后，`run_*.bat`、`run_gui.bat`、`build_exe.bat` 都会**自动优先使用它**（venv 不存在时静默回落系统 Python），因此打包出的 exe 内置解释器同样为 3.12，各入口行为一致。`requirements.txt` 已含 `cryptography`。
 >
-> 注册方式（每 30 分钟，用 venv 解释器，日志按天轮转）。先用 Python 3.12+ 建独立 venv，主流程的 3.9+ 环境不受影响：
+> 注册方式（每 15 分钟，用 venv 解释器，日志按天轮转）。先用 Python 3.12+ 建独立 venv，主流程的 3.9+ 环境不受影响：
 >
 > ```powershell
 > # 一次性：建 venv 并装依赖（uv 或官网安装的 3.12 均可）
@@ -62,11 +62,11 @@
 > uv venv --python 3.12 .venv
 > .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 >
-> # 注册每 30 分钟续期任务
+> # 注册每 15 分钟续期任务（空闲窗口 <30 分钟，30 分钟一次会踩线）
 > $py  = "<项目目录>\.venv\Scripts\pythonw.exe"
 > $arg = '"<项目目录>\run_all.py" --app-keepalive --log "<项目目录>\gui_data\app_keepalive.log"'
 > $act = New-ScheduledTaskAction -Execute $py -Argument $arg -WorkingDirectory "<项目目录>"
-> $trg = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Minutes 30) -RepetitionDuration (New-TimeSpan -Days 3650)
+> $trg = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Minutes 15) -RepetitionDuration (New-TimeSpan -Days 3650)
 > $set = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -MultipleInstances IgnoreNew
 > Register-ScheduledTask -TaskName "CMCC-AppKeepalive" -Action $act -Trigger $trg -Settings $set -Force
 > ```
@@ -529,6 +529,7 @@ python pull_token_phone.py --save     # Android Termux
 - **推送设置**：统一配置 Bark / Server酱 / PushPlus，可发测试消息。
 - **邮箱收 HAR**：配置邮箱、IMAP 授权码与允许发件人，每 10 分钟检查一次。仅在「凭证失效且当天任务未完成」时连邮箱；收到 `.har` 附件自动导入并推送结果，且仅在报告确认「实测成功」时自动补跑当天签到。支持 QQ / 139 / 163 邮箱授权码（139 授权码有效期 90 天；**Gmail 已转向 OAuth2，不支持密码方式**）。
 - **自动策略**：集中管理喂养、领奖档位、转盘/寻宝/券来世界、消消乐与秒杀参数，修改后即时生效。
+- **任务限时**：控制台手动任务的每个步骤默认最长跑 6 小时，卡死会自动停止并记失败；启动控制台前设环境变量 `CMCC_TASK_STEP_TIMEOUT_SECONDS` 可调整（秒，`0` = 不限时）。等待开抢的秒杀命令不受此限。
 
 ### 今日战报与失败推送
 
@@ -692,9 +693,9 @@ python cmcc_xiaoxiaole.py --config configs_fj/3239.json --detect-level --times 5
 ## 开发与测试
 
 ```bash
-pip install -r requirements.txt pytest pyyaml
-python -m pytest -q                          # 900+ 用例，覆盖业务、多平台适配、安全与界面
-pip install ruff && ruff check .             # Python 代码检查（规则见 pyproject.toml）
+pip install -r requirements-dev.txt         # 运行依赖 + pytest / pyyaml / ruff / pytest-cov
+python -m pytest -q                          # 1000+ 用例，覆盖业务、多平台适配、安全与界面
+ruff check .                                 # Python 代码检查（规则见 pyproject.toml）
 npm ci && npm run lint:js && npm run test:js # 前端 ESLint 规则检查 + jsdom 行为测试
 python tests/browser_smoke.py                # 可选：真实浏览器冒烟（需 playwright）
 ```

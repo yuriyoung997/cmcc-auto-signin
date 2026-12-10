@@ -68,3 +68,6 @@ _reverse/
 out[0-9]/
 # 反编译产物索引（1.5MB 的类名/域名/深链表，可由 playbook 重新生成；结论文档仍入库）
 docs/reverse/data/
+
+# 逆向分析报告只留本地，不入库
+docs/reverse/
