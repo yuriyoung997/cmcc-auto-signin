@@ -116,3 +116,22 @@ def test_internal_error_returns_dict_without_retry(method):
     assert res["code"] == -1
     assert "内部错误" in res["msg"]
     assert len(session.calls) == 1
+
+
+class _DeepJsonResp:
+    """远端返回嵌套极深的 JSON：解析抛 RecursionError（不是 ValueError）。"""
+    status_code = 200
+
+    def json(self):
+        import json
+        return json.loads("[" * 200000)
+
+
+def test_norm_deeply_nested_json_is_treated_as_invalid():
+    r = common._norm(_DeepJsonResp())
+    assert r["ok"] is False and r["code"] == -1
+
+
+def test_notify_resp_ok_survives_deeply_nested_json():
+    ok, _ = common._notify_resp_ok(_DeepJsonResp(), "pushplus")
+    assert ok is True

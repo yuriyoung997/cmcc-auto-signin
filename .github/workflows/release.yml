@@ -158,7 +158,7 @@ jobs:
             "app_desktop.py", "coc_crypto.py", "common.py", "dashboard.py",
             "disk_imports.py", "features.py", "har_import.py", "headless.py",
             "mail_watch.py", "probe_fj.py", "pull_token_phone.py",
-            "qqt_endpoints.py", "qqt_login.py", "run_all.py", "run_hidden.py", "stats_store.py",
+            "qqt_endpoints.py", "qqt_login.py", "run_all.py", "run_hidden.py", "stats_store.py", "task_runner.py",
             "webauth.py"
           )
           foreach ($f in $pyAllow) {

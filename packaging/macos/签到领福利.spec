@@ -42,7 +42,7 @@ for name in ('app.ico', 'config.example.json', 'config_fj.example.json'):
         datas.append((str(src), '.'))
 
 binaries = []
-hiddenimports = ['stats_store', 'cmcc_platform.filelock']
+hiddenimports = ['stats_store', 'task_runner', 'cmcc_platform.filelock']
 
 tmp_ret = collect_all('webview')
 datas += tmp_ret[0]

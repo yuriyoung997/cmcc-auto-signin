@@ -438,7 +438,7 @@ def is_paid_pack(text, size_mb=None) -> bool:
         return False
     try:
         price = float(m.group(1))
-    except Exception:
+    except ValueError:
         return False
     if price <= 0:
         return False
@@ -470,7 +470,7 @@ def parse_fee_yuan(text) -> float:
     v = m.group(2) or m.group(1)
     try:
         return round(float(v), 2)
-    except Exception:
+    except ValueError:
         return 0.0
 
 
@@ -767,7 +767,7 @@ def load_config(path, required=(), template="config.example.json"):
         sys.exit(1)
     try:
         cfg = json.loads(path.read_text(encoding="utf-8"))
-    except Exception as e:
+    except (OSError, ValueError) as e:
         print(f"配置文件解析失败：{path}\n  {e}")
         sys.exit(1)
     missing = [k for k in required if not cfg.get(k)]
@@ -1253,7 +1253,7 @@ class RotatingLog:
             try:
                 day = f.name[len(stem) + 1:].rsplit(".", 1)[0]
                 age = (today - date.fromisoformat(day)).days
-            except Exception as e:
+            except ValueError as e:
                 _swallow("log.archive.date", e)
                 continue
             if age >= self.keep:
@@ -1341,7 +1341,7 @@ def parse_result(text):
         if line.startswith(RESULT_MARK):
             try:
                 obj = json.loads(line[len(RESULT_MARK):])
-            except Exception:
+            except ValueError:
                 return None
             return obj if isinstance(obj, dict) else None
     return None

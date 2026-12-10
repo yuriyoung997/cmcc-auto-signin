@@ -541,13 +541,14 @@ def test_refactored_modules_are_included_in_frozen_bundle(spec_path):
         node.value for node in spec.body if isinstance(node, ast.Assign)
         and any(isinstance(target, ast.Name) and target.id == "hiddenimports" for target in node.targets)
     )
-    assert {"cmcc_platform.filelock", "stats_store"} <= set(ast.literal_eval(hidden_imports))
+    assert {"cmcc_platform.filelock", "stats_store", "task_runner"} <= set(ast.literal_eval(hidden_imports))
 
 
 def test_windows_release_stages_refactored_disk_modules():
     root = Path(__file__).resolve().parents[1]
     workflow = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
     assert '"stats_store.py"' in workflow
+    assert '"task_runner.py"' in workflow
     assert 'Get-ChildItem -Path "cmcc_platform" -Filter "*.py" -File' in workflow
 
 
@@ -614,3 +615,8 @@ def test_file_lock_creates_parent_and_lock_file(tmp_path):
     with common.file_lock(target, timeout=2):
         assert target.parent.is_dir()
         assert (tmp_path / "深层 目录" / "state.json.lock").exists()
+
+
+def test_task_runner_default_cwd_is_data_root_not_gui_data():
+    import task_runner
+    assert task_runner.TaskRunner()._data_root is paths.dashboard_data_root

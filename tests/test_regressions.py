@@ -37,6 +37,7 @@ import cmcc_fj
 import dashboard
 import har_import
 import run_all
+import task_runner
 from cmcc_platform import paths
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -2557,7 +2558,7 @@ class TestUsabilityFixes(unittest.TestCase):
             seen["cmd"] = cmd
             return mock.Mock(returncode=0)
 
-        with mock.patch.object(dashboard, "IS_WIN", True), \
+        with mock.patch.object(task_runner, "IS_WIN", True), \
                 mock.patch.object(dashboard.subprocess, "run", fake_run):
             self.assertTrue(r.kill())
         self.assertEqual(seen["cmd"][:3], ["taskkill", "/PID", "999"])
@@ -2619,9 +2620,9 @@ class TestUsabilityFixes(unittest.TestCase):
         output = iter([b"partial\n", b""])
         proc.stdout.readline.side_effect = read_stdout
         proc.wait.return_value = 0
-        with mock.patch.object(dashboard, "popen_task", side_effect=spawn) as popen, \
-                mock.patch.object(dashboard, "terminate", side_effect=lambda *a, **kw: terminated.set()) as stop, \
-                mock.patch.object(dashboard, "append_run", side_effect=lambda *a: finished.set()) as append, \
+        with mock.patch.object(task_runner, "popen_task", side_effect=spawn) as popen, \
+                mock.patch.object(task_runner, "terminate", side_effect=lambda *a, **kw: terminated.set()) as stop, \
+                mock.patch.object(task_runner, "append_run", side_effect=lambda *a: finished.set()) as append, \
                 mock.patch.object(dashboard, "RUNNER", runner):
             self.assertTrue(runner.start_sequence("blocked", [(["first"], (parser, "key")), (["next"], None)]))
             try:
@@ -2632,7 +2633,7 @@ class TestUsabilityFixes(unittest.TestCase):
                 allow_registration.set()
             self.assertTrue(finished.wait(5))
             self.assertTrue(terminated.is_set())
-            stop.assert_called_once_with(proc, windows=dashboard.IS_WIN, process_group=True)
+            stop.assert_called_once_with(proc, windows=task_runner.IS_WIN, process_group=True)
             popen.assert_called_once()
             parser.assert_not_called()
             self.assertFalse(append.call_args.args[2])
@@ -2652,12 +2653,12 @@ class TestUsabilityFixes(unittest.TestCase):
 
         proc.stdout.readline.side_effect = read_stdout
         proc.wait.return_value = 0
-        with mock.patch.object(dashboard, "popen_task", return_value=proc) as popen, \
-                mock.patch.object(dashboard, "terminate", side_effect=lambda *a, **kw: terminated.set()) as stop, \
-                mock.patch.object(dashboard, "append_run", side_effect=lambda *a: finished.set()) as append:
+        with mock.patch.object(task_runner, "popen_task", return_value=proc) as popen, \
+                mock.patch.object(task_runner, "terminate", side_effect=lambda *a, **kw: terminated.set()) as stop, \
+                mock.patch.object(task_runner, "append_run", side_effect=lambda *a: finished.set()) as append:
             self.assertTrue(runner.start_sequence("timeout", [(["first"], None), (["next"], None)]))
             self.assertTrue(finished.wait(6))
-            stop.assert_called_once_with(proc, windows=dashboard.IS_WIN, process_group=True)
+            stop.assert_called_once_with(proc, windows=task_runner.IS_WIN, process_group=True)
             popen.assert_called_once()
             self.assertIn("[超时] 当前步骤已运行 0.05 秒", "\n".join(row["line"] for row in runner.logs_since(0)))
             self.assertFalse(append.call_args.args[2])
@@ -2675,10 +2676,10 @@ class TestUsabilityFixes(unittest.TestCase):
             return b""
 
         second.stdout.readline.side_effect = read_second_step
-        with mock.patch.object(dashboard, "popen_task", side_effect=[first, second]), \
-                mock.patch.object(dashboard.threading, "Timer") as timer, \
-                mock.patch.object(dashboard, "terminate") as stop, \
-                mock.patch.object(dashboard, "append_run") as append:
+        with mock.patch.object(task_runner, "popen_task", side_effect=[first, second]), \
+                mock.patch.object(task_runner.threading, "Timer") as timer, \
+                mock.patch.object(task_runner, "terminate") as stop, \
+                mock.patch.object(task_runner, "append_run") as append:
             runner._run_steps([(["first"], None), (["second"], None)], shell=False)
         self.assertEqual(timer.call_count, 2)
         self.assertEqual(timer.return_value.cancel.call_count, 2)
@@ -2697,7 +2698,7 @@ class TestUsabilityFixes(unittest.TestCase):
             return 0
 
         proc.wait.side_effect = late_timer_then_exit
-        with mock.patch.object(dashboard, "popen_task", return_value=proc),                 mock.patch.object(dashboard.threading, "Timer") as timer,                 mock.patch.object(dashboard, "terminate") as stop,                 mock.patch.object(dashboard, "append_run") as append:
+        with mock.patch.object(task_runner, "popen_task", return_value=proc),                 mock.patch.object(task_runner.threading, "Timer") as timer,                 mock.patch.object(task_runner, "terminate") as stop,                 mock.patch.object(task_runner, "append_run") as append:
             runner._run_steps([(["only"], None)], shell=False)
         stop.assert_not_called()
         self.assertFalse(runner._cancel.is_set())
@@ -2717,7 +2718,7 @@ class TestUsabilityFixes(unittest.TestCase):
             if got:
                 runner._state_lock.release()
 
-        with mock.patch.object(dashboard, "terminate", side_effect=fake_terminate):
+        with mock.patch.object(task_runner, "terminate", side_effect=fake_terminate):
             self.assertEqual(runner.request_stop(), "x")
         self.assertEqual(lock_free, [True])
 
@@ -2725,7 +2726,7 @@ class TestUsabilityFixes(unittest.TestCase):
         runner = dashboard.TaskRunner()
         runner.running = True
         runner.proc = mock.Mock(returncode=0)        # 已回收：PID 可能已被复用
-        with mock.patch.object(dashboard, "terminate") as stop:
+        with mock.patch.object(task_runner, "terminate") as stop:
             runner.request_stop()
         stop.assert_not_called()
 
@@ -2775,7 +2776,7 @@ class TestUsabilityFixes(unittest.TestCase):
         r._cancel.set()
         seen = []
         with mock.patch.object(r, "_run_one", lambda cmd, shell: seen.append(cmd) or 0), \
-                mock.patch.object(dashboard, "append_run", lambda *a, **k: None):
+                mock.patch.object(task_runner, "append_run", lambda *a, **k: None):
             r._run_steps([(["a"], None), (["b"], None)], shell=False)
         self.assertEqual(seen, [])
         self.assertFalse(r.running)
