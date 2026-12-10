@@ -61,7 +61,7 @@ python dashboard.py
 ```
 
 或用发布包里的 `签到领福利.exe`。计划任务在控制台「设置」中注册；也可以直接运行
-`run_morning.bat` / `run_daily_reward.bat` / `run_mail_watch.bat`。
+`run_morning.bat` / `run_daily_reward.bat` / `run_mail_watch.bat` / `run_app_keepalive.bat`。
 
 ### macOS（未真机验证）
 
@@ -109,6 +109,9 @@ docker buildx build --platform linux/amd64,linux/arm64 -t cmcc-auto-signin:local
 ```
 
 完整说明见 [platform/docker.md](platform/docker.md)。
+
+> 计划任务里的「会话续期」使用 `15m` 触发（每 15 分钟）。Windows 已验证；
+> **macOS launchd / Linux systemd / Docker 内置循环的 `15m` 触发未真机验证**。
 
 ## 4. 远程控制台安全
 

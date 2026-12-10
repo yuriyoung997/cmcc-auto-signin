@@ -583,7 +583,7 @@ def act_refresh_status() -> dict:
 # 计划任务的唯一定义处：名字、脚本、触发器类型、注册后的提示语。
 # 单个注册与「一键配置全部」都从这里取，两处不会跑偏。
 SCHED_DEF = {
-    # 只保留 3 个：探测类任务（票据寿命 / JWT 保活）已移除，其余拆开的
+    # 只保留 4 个：探测类任务（票据寿命 / JWT 保活）已移除，其余拆开的
     # 任务全部并进 Morning，一张票覆盖签到到秒杀。
     "morning":   ("MobileMorning", "run_morning.bat", "daily",
                   "每天 {t} 运行（签到+消消乐+拓展+豆苗+领券+周三充值日签到+秒杀，一张票跑完）"),
@@ -591,6 +591,8 @@ SCHED_DEF = {
                   "每小时一次（长期运行，BASS 三档间隔 60 分钟，必须分开领）"),
     "mail":      ("MobileMailWatch", "run_mail_watch.bat", "10m",
                   "每 10 分钟一次（长期运行，凭证过期时自动收 HAR）"),
+    "keepalive": ("MobileAppKeepalive", "run_app_keepalive.bat", "15m",
+                  "每 15 分钟一次（App 会话滑动续期，空闲 30 分钟即失效）"),
 }
 SCHED_TASKS = tuple(v[0] for v in SCHED_DEF.values())
 
@@ -602,6 +604,7 @@ SCHED_PLAN = [
     ("morning", "11:40"),
     ("daily", "06:00"),
     ("mail", "00:00"),
+    ("keepalive", "00:00"),
 ]
 
 # 每个计划任务的日志文件名（与各 bat 里写的一致）。
@@ -610,6 +613,7 @@ SCHED_LOG = {
     "morning": "morning.log",
     "daily": "daily_reward.log",
     "mail": "mail_watch.log",
+    "keepalive": "app_keepalive.log",
 }
 
 _NO_PYW_ERR = ("找不到系统 Python（pythonw.exe），无法注册计划任务。\n"
@@ -618,7 +622,7 @@ _NO_PYW_ERR = ("找不到系统 Python（pythonw.exe），无法注册计划任�
 # 计划任务的中文名，提示语里用它而不是 MobileXxx 这种内部代号
 SCHED_CN = {
     "morning": "晨间一站式",
-    "sign": "每天签到", "daily": "每日奖励", "keepalive": "会话保活",
+    "sign": "每天签到", "daily": "每日奖励", "keepalive": "会话续期",
     "sess": "会话刷新", "seckill": "秒杀抢券", "games": "拓展活动",
     "voucher": "领券中心", "mail": "邮箱收 HAR",
 }

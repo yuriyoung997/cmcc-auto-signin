@@ -128,14 +128,15 @@ server {
 ## 5. 定时任务
 
 `scheduler` 服务运行 `python -m cmcc_platform.docker_runner`，任务种类与触发器
-来自 `dashboard.SCHED_DEF`（`morning` daily、`daily` hourly、`mail` 10m），
-默认时刻与 `dashboard.SCHED_PLAN` 一致：
+来自 `dashboard.SCHED_DEF`（`morning` daily、`daily` hourly、`mail` 10m、
+`keepalive` 15m），默认时刻与 `dashboard.SCHED_PLAN` 一致：
 
 | 任务 | 默认时刻 | 触发器 |
 | --- | --- | --- |
 | `morning` | 11:40 | 每天一次 |
 | `daily` | 06:00 | 每小时 |
 | `mail` | 00:00 | 每 10 分钟 |
+| `keepalive` | 00:00 | 每 15 分钟（未真机验证） |
 
 覆盖时刻：
 

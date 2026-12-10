@@ -76,7 +76,7 @@ class WindowsScheduler(Scheduler):
             trg = f"$tr=New-ScheduledTaskTrigger -Daily -At '{t}';"
         else:
             start = (start or sched_start)(t)
-            iv = {'hourly': '(New-TimeSpan -Hours 1)', '90m': '(New-TimeSpan -Minutes 90)', '10m': '(New-TimeSpan -Minutes 10)'}.get(trig, '(New-TimeSpan -Minutes 2)')
+            iv = {'hourly': '(New-TimeSpan -Hours 1)', '90m': '(New-TimeSpan -Minutes 90)', '15m': '(New-TimeSpan -Minutes 15)', '10m': '(New-TimeSpan -Minutes 10)'}.get(trig, '(New-TimeSpan -Minutes 2)')
             trg = (f"$tr=New-ScheduledTaskTrigger -Once -At '{start}' "
                    f"-RepetitionInterval {iv} -RepetitionDuration (New-TimeSpan -Days {REPEAT_DAYS});")
         ps = (f"$a=New-ScheduledTaskAction -Execute '{pyw}' "
@@ -140,6 +140,7 @@ def task_arguments(kind, python, base, data=None):
         'morning': [python, str(base / 'run_all.py'), '--xxl', '--xxl-times', '5', '--games', '--doumi', '--voucher', '--wed', '--seckill', '--seckill-at', '11:59:50', '--log', str(log / 'morning.log')],
         'daily': [python, str(base / 'run_all.py'), '--daily-only', '--log', str(log / 'daily_reward.log')],
         'mail': [python, str(base / 'mail_watch.py'), '--once', '--log', str(log / 'mail_watch.log')],
+        'keepalive': [python, str(base / 'run_all.py'), '--app-keepalive', '--log', str(log / 'app_keepalive.log')],
     }
     if kind not in tasks:
         raise ValueError('未知任务类型')
@@ -150,7 +151,7 @@ def task_arguments(kind, python, base, data=None):
 
 
 def _daily_minutes(trigger, t):
-    interval = {'hourly': 60, '90m': 90, '10m': 10, '2m': 2}[trigger]
+    interval = {'hourly': 60, '90m': 90, '15m': 15, '10m': 10, '2m': 2}[trigger]
     hour, minute = map(int, t.split(':'))
     offset = (hour * 60 + minute) % interval
     return range(offset, 24 * 60, interval)
@@ -194,7 +195,7 @@ class UnixScheduler(Scheduler):
     def _name(self, kind):
         _check(self.definitions, kind)
         # Fixed allowlist avoids path traversal and uncontrolled deletion.
-        if kind not in ('morning', 'daily', 'mail'):
+        if kind not in ('morning', 'daily', 'mail', 'keepalive'):
             raise ValueError('未知任务类型')
         return self.prefix + kind
 
@@ -319,6 +320,7 @@ def _cli():
         'morning': ('MobileMorning', 'run_morning.bat', 'daily', ''),
         'daily': ('MobileDailyReward', 'run_daily_reward.bat', 'hourly', ''),
         'mail': ('MobileMailWatch', 'run_mail_watch.bat', '10m', ''),
+        'keepalive': ('MobileAppKeepalive', 'run_app_keepalive.bat', '15m', ''),
     }
     from cmcc_platform import current
     scheduler = current(definitions, args.base, args.python)

@@ -55,6 +55,23 @@ def test_systemd_unit_escaping_and_timers():
         systemd_units(['python\nExecStart=bad'], '/tmp', 'daily', '00:00')
 
 
+def test_15m_trigger_maps_to_quarter_hour_on_every_backend(tmp_path):
+    """会话续期用 15m：Windows / launchd / systemd 都必须真的是每 15 分钟。"""
+    scheduler = WindowsScheduler(dashboard.SCHED_DEF, 'C:/project', 'pythonw')
+    _, script = scheduler.register_script('keepalive', '00:00', 'C:/project/run_hidden.py',
+                                          lambda _: '00:00')
+    assert '-RepetitionInterval (New-TimeSpan -Minutes 15)' in script
+
+    plist = plistlib.loads(launchd_plist('cmcc.keepalive', ['python3'], tmp_path, '15m', '00:00'))
+    entries = plist['StartCalendarInterval']
+    assert len(entries) == 96
+    assert entries[1] == {'Hour': 0, 'Minute': 15}
+
+    timer = systemd_units(['python3'], tmp_path, '15m', '00:00')[1]
+    assert 'OnCalendar=*-*-* 00:15:00' in timer
+    assert 'OnCalendar=*-*-* 00:30:00' in timer
+
+
 def test_platform_factory():
     with mock.patch('sys.platform', 'darwin'):
         assert isinstance(current(dashboard.SCHED_DEF, '/tmp', 'python'), LaunchdScheduler)

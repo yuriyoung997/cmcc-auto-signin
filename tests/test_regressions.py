@@ -614,7 +614,7 @@ class TestSchedTrigger(unittest.TestCase):
 
     def test_trigger_kinds_are_known(self):
         """拼错类型会静默落到「每 2 分钟」兜底，把每小时任务跑成 720 次。"""
-        known = {"daily", "hourly", "90m", "10m", "2m"}
+        known = {"daily", "hourly", "90m", "15m", "10m", "2m"}
         for kind, (name, bat, trig, note) in dashboard.SCHED_DEF.items():
             self.assertIn(trig, known, f"{kind} 的触发类型 {trig} 不认识")
 
@@ -2123,6 +2123,16 @@ class TestExtendedActivitiesWiring(unittest.TestCase):
             s = line.strip()
             if s.lower().startswith("rem"):
                 self.assertTrue(s.isascii(), f"rem 注释含非 ASCII：{s}")
+
+    def test_app_keepalive_bat_runs_app_keepalive(self):
+        p = ROOT / "run_app_keepalive.bat"
+        self.assertTrue(p.exists(), "缺少 run_app_keepalive.bat")
+        data = p.read_bytes()
+        self.assertIn(b"\r\n", data)
+        self.assertNotIn(b"\n", data.replace(b"\r\n", b""))
+        text = p.read_text(encoding="utf-8", errors="replace")
+        self.assertIn("run_all.py --app-keepalive", text)
+        self.assertIn("logs\\app_keepalive.log", text)
 
 
 class TestDailyReportSavedTime(unittest.TestCase):

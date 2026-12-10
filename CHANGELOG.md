@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- 新增控制台计划任务「会话续期」（`MobileAppKeepalive`，每 15 分钟）：`run_all.py --app-keepalive` 通过 `run_app_keepalive.bat` 滑动续期 App 原生会话，Windows / macOS / Linux / Docker 的调度都支持（macOS/Linux/Docker 未真机验证）。「一键配置全部」会一并注册；没有可续期的账号或 Python < 3.12 时静默退出（退出码 0），不推送失败通知。曾手动注册 `CMCC-AppKeepalive` 的用户请先删除旧任务，避免重复执行。
+
 ## v1.6.3 (2026-12-10)
 
 - 控制台任务启停更可靠：启动、登记子进程、点「停止」之间不再有竞态；Linux / macOS 停止时连带结束整个进程组（未真机验证）；单个步骤卡死兜底限时 6 小时，可用 `CMCC_TASK_STEP_TIMEOUT_SECONDS` 调整（0 = 不限时），等待开抢的秒杀命令不受限。

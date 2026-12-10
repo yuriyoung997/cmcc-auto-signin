@@ -132,9 +132,9 @@ WantedBy=timers.target
 | 单元路径 | 写到 `~/.config/systemd/user/`，`systemctl --user` 能找到；**但没跟随 `XDG_CONFIG_HOME`**（见 L2） |
 | 时间格式 | `OnCalendar=*-*-* HH:MM:00` 合法；`_unit_quote` 对 `%`、`$`、`"`、`\` 的转义正确 |
 | 日志 | 任务脚本自己写 `logs/*.log`；systemd 侧走 journal。位置在程序目录（见 L3） |
-| `Persistent=true` | 对 `daily` 补跑合理；对 `10m`/`hourly`/`90m` 也会补跑一次（见 L6） |
+| `Persistent=true` | 对 `daily` 补跑合理；对 `15m`/`10m`/`hourly`/`90m` 也会补跑一次（见 L6） |
 | linger | 未在代码中处理；不开 linger 时用户管理器随登出退出，定时任务停摆（见 L4） |
-| 安全性 | 只允许 3 个固定任务名、参数逐个加引号、不拼 shell，未发现注入面 |
+| 安全性 | 只允许 4 个固定任务名、参数逐个加引号、不拼 shell，未发现注入面 |
 
 ### 3.2 问题清单
 
@@ -149,7 +149,7 @@ WantedBy=timers.target
 | L7 | 中 | 单元内容 | 没有网络就绪依赖。用户级 unit 引用不了系统的 `network-online.target`，登录即触发时网络可能还没起来 | 文档说明 + 任务脚本已有失败重试/通知；或在 `run_all` 开头加连通性等待 |
 | L8 | 中 | `scheduler.py:178` | `OnCalendar` 用系统本地时区。服务器是 UTC 时 11:40 会变成北京时间 19:40 | 文档要求 `timedatectl set-timezone Asia/Shanghai`，或在 `OnCalendar` 末尾显式带 `Asia/Shanghai` |
 | L9 | 低 | `scheduler.py:181` | 默认 `AccuracySec=1min`，触发可能晚至 1 分钟。秒杀在 `morning` 内部等待，影响可控 | 需要精确时加 `AccuracySec=1s` |
-| L10 | 低 | `scheduler.py:175`、`:181` | 三个任务的 `Description` 完全相同，`systemctl --user status` 里分不清是哪个 | 按任务名生成 Description |
+| L10 | 低 | `scheduler.py:175`、`:181` | 四个任务的 `Description` 完全相同，`systemctl --user status` 里分不清是哪个 | 按任务名生成 Description |
 | L11 | 低 | `scheduler.py:254` | 先写文件再 `daemon-reload/enable`，中途失败会留下孤儿 unit；`unregister` 在 `disable` 失败时不会删文件 | 失败时回滚文件；`disable` 失败仍继续清理 |
 | L12 | 低 | `scheduler.py:266` | `unregister_all` 每个任务都触发一次 `daemon-reload` | 批量注销后统一 reload 一次 |
 

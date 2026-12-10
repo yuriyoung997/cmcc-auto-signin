@@ -190,6 +190,14 @@ class TestSchedPlan(unittest.TestCase):
     def test_plan_covers_every_task(self):
         self.assertEqual({k for k, _ in dashboard.SCHED_PLAN}, set(dashboard.SCHED_DEF))
 
+    def test_keepalive_is_in_apply_all_plan(self):
+        """会话续期要进「一键配置全部」，并且是每 15 分钟。"""
+        self.assertIn("keepalive", dict(dashboard.SCHED_PLAN))
+        _, ps = dashboard._sched_ps("keepalive", "00:00", "p", "l")
+        self.assertIn("Minutes 15", ps)
+        self.assertIn("-TaskName 'MobileAppKeepalive'", ps)
+        self.assertIn("run_app_keepalive.bat", ps)
+
     def test_frontend_plan_matches_backend(self):
         """前后端各写一份时刻表，跑偏了就会「点了按钮但时间不对」。"""
         html = dashboard.load_frontend_bundle()

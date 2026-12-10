@@ -54,7 +54,9 @@
 >
 > **运行环境（重要）**：`--app-keepalive` 请求的是 `client.app.coc.10086.cn`，该站要求 TLS legacy renegotiation，只有 **Python 3.12+ / OpenSSL 3.2+** 提供 `ssl.OP_LEGACY_SERVER_CONNECT`；**Python 3.11 及以下会直接 SSLError**。签到、活动、jwt 换票等其余功能在 3.9+ 均可运行。项目内 `.venv`（3.12）建成后，`run_*.bat`、`run_gui.bat`、`build_exe.bat` 都会**自动优先使用它**（venv 不存在时静默回落系统 Python），因此打包出的 exe 内置解释器同样为 3.12，各入口行为一致。`requirements.txt` 已含 `cryptography`。
 >
-> 注册方式（每 15 分钟，用 venv 解释器，日志按天轮转）。先用 Python 3.12+ 建独立 venv，主流程的 3.9+ 环境不受影响：
+> **注册方式（推荐）**：打开控制台「定时任务」页，点「一键配置全部（推荐方案）」或只启用「会话续期」。它会注册 `MobileAppKeepalive`（每 15 分钟一次，脚本 `run_app_keepalive.bat`，自动优先使用项目 `.venv` 的 Python 3.12）。
+>
+> 备选：不想开控制台时，也可手动注册（每 15 分钟，用 venv 解释器，日志按天轮转）。先用 Python 3.12+ 建独立 venv，主流程的 3.9+ 环境不受影响：
 >
 > ```powershell
 > # 一次性：建 venv 并装依赖（uv 或官网安装的 3.12 均可）
@@ -70,6 +72,9 @@
 > $set = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -MultipleInstances IgnoreNew
 > Register-ScheduledTask -TaskName "CMCC-AppKeepalive" -Action $act -Trigger $trg -Settings $set -Force
 > ```
+>
+> **已手动注册过 `CMCC-AppKeepalive` 的用户**：在控制台启用「会话续期」前，先删除旧任务，否则两个任务会各跑一遍、重复请求：
+> `Unregister-ScheduledTask -TaskName "CMCC-AppKeepalive" -Confirm:$false`
 >
 > 注意：venv 的 `home` 指向创建它的基础解释器（uv 装的在 `%APPDATA%\uv\python`），该目录若被清理需重建 venv。`.venv/` 已在 `.gitignore` 内。
 
@@ -116,7 +121,7 @@
 1. **新建账号**：进入「凭证与账号」→ **新建账号**，选择平台并填写手机号（文件名会自动使用尾号）。
 2. **手机抓包**：用手机抓包导出 HAR 并微信发送到电脑——页面内「第一次用？」提供了**分步抓包引导**。
 3. **扫描并导入**：进入「凭证与账号」→ **扫描并导入**，工具会同时扫描项目目录 / 下载目录 / 微信接收目录，报告中会写明「✓ 实测登录成功」；福建活动配置不存在时会**自动新建**。
-4. **注册计划任务**：进入「定时任务」→ **一键配置全部（推荐方案）**，一次性注册 3 个计划任务。
+4. **注册计划任务**：进入「定时任务」→ **一键配置全部（推荐方案）**，一次性注册 4 个计划任务（含每 15 分钟的「会话续期」）。
 5. **查看待办**：回到「总览」页查看**「现在需要你做什么」**，票据快到期、当天未签到、下一次自动任务都会在这里提示。
 
 ### 从源码运行或使用计划任务
@@ -180,7 +185,7 @@ python run_all.py --dry-run
 | 控制台总览（双平台隔离卡片 / 待办条 / 到账台账） | 福建活动（分类子标签页 / 每日三档 / 转盘与寻宝） |
 |:---:|:---:|
 | ![控制台总览](docs/images/dash_overview.png) | ![福建活动](docs/images/bass_activities.png) |
-| **定时任务运维（真实状态 / 3 个计划任务）** | **全局运维配置（自动策略 / 推送通道 / 邮箱 HAR）** |
+| **定时任务运维（真实状态 / 4 个计划任务）** | **全局运维配置（自动策略 / 推送通道 / 邮箱 HAR）** |
 | ![定时任务](docs/images/scheduled_tasks.png) | ![设置与策略](docs/images/settings_policy.png) |
 
 ### 页面与功能
@@ -238,13 +243,13 @@ Windows 推荐注册以下四个计划任务（已精简，原来的 8 个合并
 | `MobileMorning` | 每天 **11:40** | `run_morning.bat` | `run_all.py --xxl --games --doumi --voucher --seckill --seckill-at 11:59:50`，一次跑完 qwhdhub + BASS + 签到 + 消消乐 + 拓展活动 + AI豆苗 + 领券 + 秒杀。秒杀脚本内部等到 11:59:50 抢 1 元话费券，全部共用一张新鲜票 |
 | `MobileDailyReward` | 每天 **00:00 起每小时**（长期重复） | `run_daily_reward.bat` | `run_all.py --daily-only`，补签到 + 领每日奖励三档 + 触发自动策略（喂养/转盘/寻宝/券来世界） |
 | `MobileMailWatch` | 每天 **00:00 起每 10 分钟**（长期重复） | `run_mail_watch.bat` | 凭证失效且当日未完成时查收 HAR 邮件并自动导入与补跑 |
-| `CMCC-AppKeepalive` | 每天 **00:00 起每 30 分钟**（长期重复） | 直接 `pythonw.exe` + `.venv` | `run_all.py --app-keepalive`，原地延长 App 原生 `JSESSIONID`，不签到、不推送。仅在电脑持续开机时有效（闲置超约 2 小时即失效，需补抓） |
+| `MobileAppKeepalive` | 每天 **00:00 起每 15 分钟**（长期重复） | `run_app_keepalive.bat` | `run_all.py --app-keepalive`，滑动续期 App 原生 `JSESSIONID`，不签到、不推送。仅在电脑持续开机时有效（闲置超约 2 小时即失效，需补抓）；脚本自动优先用项目 `.venv`（Python 3.12+） |
 
 > **为什么精简**：探测类任务（票据寿命 / JWT 保活）只探状态、探到过期也没有动作，已随探测脚本一并移除；`MobileSessionRefresh`/`MobileSignIn`/`MobileSeckill`/`MobileGames`/`MobileVoucher` 原本拆成 5 个任务，但一张票能覆盖 11:40→12:00 的全部流程，秒杀脚本自身会等到点，合并成一个 `MobileMorning` 即可。**DailyReward 必须保留**：BASS 三档奖励间隔 60 分钟，单次只能领一档，且 BASS 票据按天有效不存在过期问题。
 
 > **抓一次包即可维持**：qwhdhub 的 `app_token` 是服务端单次签发的随机寿命（实测 10 分钟 ~ 11 小时不等）。**2026-12-09 的 `--app-keepalive` 是滑动续期**，每 15 分钟跑一次就不会掉线（30 分钟会踩窗口边缘，见下文「会话保活」）；**11:30~11:40 抓包 → 立即发到监控邮箱**，`MobileMailWatch` 每 10 分钟扫描并自动导入；`MobileMorning` 11:40 启动，用同一张票跑完签到 → 消消乐 → 拓展 → 豆苗 → 领券 → 周三充值日 → 秒杀。票据从在 App 内抓包那一刻起算，久放不发等于白抓。若中途过期导致部分失败，你补一张新 HAR 后 MailWatch 会自动补跑一次。BASS（福建）使用 Bearer token，按天有效，无需每天抓包。
 
-> **无黑窗口运行**：计划任务通过 `pythonw.exe` + `run_hidden.py` 启动 bat，子进程带 `CREATE_NO_WINDOW`，桌面不会弹出控制台窗口；`CMCC-AppKeepalive` 不经过 bat，直接用 `.venv\Scripts\pythonw.exe` 执行脚本，同样无窗口。
+> **无黑窗口运行**：计划任务通过 `pythonw.exe` + `run_hidden.py` 启动 bat，子进程带 `CREATE_NO_WINDOW`，桌面不会弹出控制台窗口；`MobileAppKeepalive` 也走 `run_app_keepalive.bat`，同样无窗口。
 
 ### 为什么需要 `MobileDailyReward`（每小时任务）
 

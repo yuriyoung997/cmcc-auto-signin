@@ -145,6 +145,17 @@ class TestDockerRunner(unittest.TestCase):
     def test_default_plan_matches_dashboard(self):
         self.assertEqual(docker_runner.DEFAULT_PLAN, dict(dashboard.SCHED_PLAN))
         self.assertEqual(set(docker_runner.DEFAULT_PLAN), set(dashboard.SCHED_DEF))
+        # 非 daily 触发都要有间隔映射，漏一个会 KeyError 或静默跑错频率
+        triggers = {v[2] for v in dashboard.SCHED_DEF.values()} - {"daily"}
+        self.assertTrue(triggers <= set(docker_runner.INTERVALS), triggers)
+
+    def test_next_run_15m_is_quarter_hour(self):
+        self.assertEqual(docker_runner.next_run("15m", "00:00",
+                                                datetime(2026, 12, 5, 12, 3)),
+                         datetime(2026, 12, 5, 12, 15))
+        self.assertEqual(docker_runner.next_run("15m", "00:00",
+                                                datetime(2026, 12, 5, 12, 15)),
+                         datetime(2026, 12, 5, 12, 30))
 
     def test_next_run_daily(self):
         now = datetime(2026, 12, 5, 10, 0)

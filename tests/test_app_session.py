@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import json
+import sys
+from unittest import mock
 
 import pytest
 
 import cmcc_session
+import run_all
 from cmcc_session import (
     DEVICE_FILE,
     REFRESH_PATH,
@@ -131,3 +134,46 @@ def test_har_import_extracts_xk_and_device():
 
 def test_md5_is_hex():
     assert len(md5_hex("abc")) == 32
+
+
+def _run_app_keepalive(monkeypatch, tmp_path, cfg):
+    """跑一次 run_all --app-keepalive，返回 (run_all 模块, 推送记录)。"""
+    conf = tmp_path / "13800138000.json"
+    conf.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(run_all, "account_configs", lambda _dir: [conf])
+    monkeypatch.setattr(run_all, "load_json", lambda _p: dict(cfg))
+    monkeypatch.setattr(run_all, "load_policy", lambda: {})
+    # 版本守卫：测试不依赖当前解释器是否真的 3.12
+    monkeypatch.setattr(run_all.ssl, "OP_LEGACY_SERVER_CONNECT", 1, raising=False)
+    notified = []
+
+    def record(*args, **kwargs):
+        notified.append((args, kwargs))
+
+    for name in ("notify", "notify_once", "notify_credentials"):
+        monkeypatch.setattr(run_all, name, record)
+    monkeypatch.setattr(sys, "argv", ["run_all.py", "--app-keepalive"])
+    return notified
+
+
+def test_app_keepalive_exits_zero_silently_without_xk(tmp_path, monkeypatch):
+    """没有可续期账号（缺 xk）时退出码 0，且不发送任何通知。"""
+    notified = _run_app_keepalive(monkeypatch, tmp_path, {"phone": "13800138000"})
+    called = []
+    monkeypatch.setattr(cmcc_session, "refresh_app_session",
+                        lambda cfg, **kw: called.append(cfg) or {"ok": True})
+    assert run_all.main() == 0
+    assert called == []
+    assert notified == []
+
+
+def test_app_keepalive_expired_session_is_log_only(tmp_path, monkeypatch):
+    """会话已失效只写日志、退出码 0、不推送（每 15 分钟也不会刷屏）。"""
+    notified = _run_app_keepalive(
+        monkeypatch, tmp_path,
+        {"phone": "13800138000", "xk": DUMMY_XK, "app_token": "JSESSIONID=x; UID=y"})
+    monkeypatch.setattr(cmcc_session, "refresh_app_session",
+                        lambda cfg, **kw: {"ok": False, "msg": "APP登录状态已过期",
+                                           "status": 200})
+    assert run_all.main() == 0
+    assert notified == []

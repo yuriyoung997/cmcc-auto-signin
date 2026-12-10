@@ -55,6 +55,7 @@ def _baseline_sched_ps(kind, t, pyw, launcher, base, now):
         start = _baseline_sched_start(t, now)
         iv = {"hourly": "(New-TimeSpan -Hours 1)",
               "90m": "(New-TimeSpan -Minutes 90)",
+              "15m": "(New-TimeSpan -Minutes 15)",
               "10m": "(New-TimeSpan -Minutes 10)"}.get(trig, "(New-TimeSpan -Minutes 2)")
         trg = (f"$tr=New-ScheduledTaskTrigger -Once -At '{start}' "
                f"-RepetitionInterval {iv} "
@@ -122,6 +123,7 @@ def fixed_clock(monkeypatch):
     ("morning", "11:40"),
     ("daily", "06:00"),
     ("mail", "00:00"),
+    ("keepalive", "00:00"),
 ])
 def test_register_script_matches_main_baseline(fixed_clock, tmp_path, kind, time):
     base = tmp_path / "项目 目录"
@@ -376,6 +378,13 @@ def test_wednesday_recharge_is_not_wip_gated(monkeypatch):
     args = scheduler.task_arguments("morning", "python", str(ROOT), str(ROOT))
     assert "--wed" in args
     assert "--seckill" in args
+
+
+def test_keepalive_task_arguments_use_run_all_app_keepalive():
+    """macOS / Linux / Docker / 冻结版都从同一份参数表取命令。"""
+    args = scheduler.task_arguments("keepalive", "python", str(ROOT), str(ROOT))
+    assert "--app-keepalive" in args
+    assert args[args.index("--log") + 1].endswith("app_keepalive.log")
 
 
 def test_wednesday_only_dispatches_run_wed(monkeypatch):

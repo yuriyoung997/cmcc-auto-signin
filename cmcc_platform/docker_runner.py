@@ -22,8 +22,8 @@ from .paths import code_dir, data_dir
 from .scheduler import task_arguments
 
 # Mirrors dashboard.SCHED_PLAN; tests assert the two stay in sync.
-DEFAULT_PLAN = {"morning": "11:40", "daily": "06:00", "mail": "00:00"}
-INTERVALS = {"hourly": 60, "90m": 90, "10m": 10, "2m": 2}
+DEFAULT_PLAN = {"morning": "11:40", "daily": "06:00", "mail": "00:00", "keepalive": "00:00"}
+INTERVALS = {"hourly": 60, "90m": 90, "15m": 15, "10m": 10, "2m": 2}
 # 启动失败后的重试间隔：不在每个 tick 里狂刷，也不至于把每日任务整天错过。
 LAUNCH_RETRY = timedelta(minutes=5)
 

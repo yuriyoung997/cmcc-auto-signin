@@ -8,9 +8,10 @@ import { clearModalErr } from './activities.js';
 export const SCHED=[
   {kind:'morning',   cn:'晨间一站式',  name:'MobileMorning',        bat:'run_morning.bat',        desc:'签到 + 消消乐 + 拓展 + 豆苗 + 领券 + 秒杀（一张票跑完）'},
   {kind:'daily',     cn:'每日奖励',    name:'MobileDailyReward',    bat:'run_daily_reward.bat',   desc:'每小时补签到 + 领三档奖励（间隔 60 分钟）', interval:'每小时'},
-  {kind:'mail',      cn:'邮箱收 HAR',  name:'MobileMailWatch',      bat:'run_mail_watch.bat',     desc:'每 10 分钟查收 HAR 邮件并自动导入', interval:'每10分'}
+  {kind:'mail',      cn:'邮箱收 HAR',  name:'MobileMailWatch',      bat:'run_mail_watch.bat',     desc:'每 10 分钟查收 HAR 邮件并自动导入', interval:'每10分'},
+  {kind:'keepalive', cn:'会话续期',    name:'MobileAppKeepalive',   bat:'run_app_keepalive.bat',  desc:'每 15 分钟续期 App 原生会话（空闲 30 分钟即失效）', interval:'每15分'}
 ];
-export const SCHED_PLAN=[["morning","11:40"],["daily","06:00"],["mail","00:00"]];
+export const SCHED_PLAN=[["morning","11:40"],["daily","06:00"],["mail","00:00"],["keepalive","00:00"]];
 
 export function codeText(c,kind){
   if(c===0)return html`<span class="tone-ok">成功</span>`;

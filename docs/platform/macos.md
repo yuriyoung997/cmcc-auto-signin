@@ -81,7 +81,7 @@ at = data.get('StartCalendarInterval', {})
 t = f"{at['Hour']:02d}:{at['Minute']:02d}" if at else ''
 ```
 
-但 `launchd_plist()` 对 `hourly`/`90m`/`10m` 生成的是 **list**（scheduler.py:160），
+但 `launchd_plist()` 对 `hourly`/`90m`/`15m`/`10m` 生成的是 **list**（scheduler.py:160），
 `at['Hour']` 会抛 `TypeError: list indices must be integers`。`daily`/`mail` 两个任务
 注册后，控制台的状态查询（`UnixScheduler.query()` → `_query_one`）整体失败，
 `dashboard._sched_read_sync` 捕获后把 `_SCHED_CACHE["ok"]` 置 False，界面会把

@@ -25,6 +25,7 @@ import json
 import os
 import random
 import re
+import ssl
 import subprocess
 import sys
 import threading
@@ -1136,6 +1137,12 @@ def main():
     if args.app_keepalive:
         # App 原生票据续期：自产签名头 + 标准 AES body，不依赖 so cipher。
         # xk 是设备级凭证，可跨账号共用；每个账号的 app_token 仍需自身有效。
+        # 该站要求 TLS legacy renegotiation，Python <3.12 没有对应开关，直接
+        # 静默退出（退出码 0）：否则每 15 分钟的计划任务都会刷一轮 SSLError。
+        if not hasattr(ssl, "OP_LEGACY_SERVER_CONNECT"):
+            print("[app-keepalive] 当前 Python 缺少 ssl.OP_LEGACY_SERVER_CONNECT"
+                  "（需 3.12+），跳过会话续期")
+            return 0
         from cmcc_session import refresh_app_session
         args.platform = "none"
         args.no_notify = True
@@ -1154,6 +1161,9 @@ def main():
                 print(f"[app-keepalive] {stamp} {conf.stem}: 会话仍有效")
             else:
                 print(f"[app-keepalive] {stamp} {conf.stem}: {res['msg']}")
+        # 没有可续期的账号（缺 xk / app_token）时 total=0，静默退出、不推送；
+        # 会话失效或设备指纹缺失也只写日志。--no-notify 保证这条计划任务
+        # 永远不会每 15 分钟推一次失败通知。
         print(f"[app-keepalive] {time.strftime('%H:%M:%S')} 完成 {ok}/{total} 个账号")
         return 0
 
