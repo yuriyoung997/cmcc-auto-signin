@@ -19,6 +19,7 @@ dashboard.py —— 中国移动自动签到 · 图形控制台（Web 版）
 
 import argparse
 import contextlib
+import copy as _copy_mod
 import importlib.util
 import io
 import ipaddress
@@ -242,14 +243,116 @@ def _start(label, cmd, parser=None, shell=False, need_py=True) -> dict:
 
 
 # ======================================================================
+# 文件读取缓存
+# ======================================================================
+#
+# /api/state 在任务运行时每秒被轮询一次，而 build_state() 每次都要重读
+# stats.json、awards.json、policy.json、settings.json 等文件。这些文件
+# 只在任务结束时变化，反复解析纯属浪费。这里按 (路径, mtime_ns, size) 缓存，
+# 文件一变签名就变、缓存自然失效；文件删除时签名是 None，同样能命中/失效。
+#
+# 两条铁律：
+#   1. 默认返回深拷贝；只有「只读、随即序列化」的 /api/state 路径传 copy=False
+#      共享缓存对象 —— 深拷贝比 json.loads 还慢（实测约 4 倍），每秒轮询全拷一遍
+#      反而比不缓存更慢。build_state 会就地改 stats 条目，所以 stats 单独逐条浅拷；
+#   2. 依赖「今天」的派生结果（月度合计、到账台账的 today/month）不进缓存，
+#      每次请求现算，跨天自然更新。
+
+_READ_CACHE = {}
+_READ_CACHE_LOCK = threading.Lock()
+_READ_CACHE_MAX = 128
+# (mtime_ns, size) 不是万能的：低精度时间戳 + 同大小替换可能签名不变。
+# 外部进程（任务子进程）写的文件最多晚 30 秒被看到；本进程的写操作走
+# do_action，结束后整表失效，保存完立刻读必是新值。
+_READ_CACHE_MAX_AGE = 30.0
+
+
+def _invalidate_read_cache():
+    with _READ_CACHE_LOCK:
+        _READ_CACHE.clear()
+
+
+def _file_sig(p: Path):
+    """文件签名；不存在返回 None（「不存在」本身也可缓存）。"""
+    try:
+        st = os.stat(p)
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size)
+
+
+def _cache_lookup(key, sig, copy=True):
+    with _READ_CACHE_LOCK:
+        ent = _READ_CACHE.get(key)
+        if (ent is not None and ent[0] == sig
+                and time.monotonic() - ent[2] < _READ_CACHE_MAX_AGE):
+            return True, (_copy_mod.deepcopy(ent[1]) if copy else ent[1])
+    return False, None
+
+
+def _cache_store(key, sig, value):
+    with _READ_CACHE_LOCK:
+        if len(_READ_CACHE) >= _READ_CACHE_MAX and key not in _READ_CACHE:
+            _READ_CACHE.pop(next(iter(_READ_CACHE)))   # 简单 FIFO，防止无限增长
+        _READ_CACHE[key] = (sig, value, time.monotonic())
+
+
+def _cached_json(p, default=None, copy=True):
+    """读 json 并按文件签名缓存解析结果。缺失/损坏回退默认值。
+
+    copy=False 返回缓存里的同一个对象，调用方**绝不能修改**它。
+    """
+    p = Path(p)
+    key = ("json", str(p))
+    sig = _file_sig(p)
+    hit, val = _cache_lookup(key, sig, copy)
+    if hit:
+        return val
+    ok = True
+    try:
+        val = json.loads(p.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        val = default if default is not None else {}
+    except Exception:
+        # 占用/权限/写了一半：本次回退默认值，但不缓存，下次轮询重读
+        val = default if default is not None else {}
+        ok = False
+    if ok and _file_sig(p) == sig:  # 读的瞬间文件又变了，就不缓存，下次重读
+        _cache_store(key, sig, val)
+    return _copy_mod.deepcopy(val) if copy else val
+
+
+def _cached_value(p, compute, copy=True):
+    """把 compute() 的结果按 p 的文件签名缓存（返回深拷贝）。
+
+    用于「读文件 + 加工」的读取函数（load_policy / load_awards 等）：
+    文件没变就不必再解析、再重算一遍。
+    """
+    key = ("value", str(p), compute)
+    sig = _file_sig(p)
+    hit, val = _cache_lookup(key, sig, copy)
+    if hit:
+        return val
+    val = compute()
+    if _file_sig(p) == sig:
+        _cache_store(key, sig, val)
+    return _copy_mod.deepcopy(val) if copy else val
+
+
+def _cached_policy(copy=True) -> dict:
+    return _cached_value(_common_for_awards().POLICY_FILE, load_policy, copy)
+
+
+def _cached_settings(copy=True) -> dict:
+    return _cached_value(_common_for_awards().GLOBAL_SETTINGS_FILE, load_global_settings, copy)
+
+
+# ======================================================================
 # 统计存储
 # ======================================================================
 
 def load_stats() -> dict:
-    try:
-        return json.loads((_data_dir() / "stats.json").read_text(encoding="utf-8"))
-    except Exception:
-        return {}
+    return _cached_json(_data_dir() / "stats.json", {})
 
 
 RUNS_LOCK = threading.Lock()
@@ -361,7 +464,7 @@ def scan_accounts():
     每个账号都该显示「已配置」，不能逼用户一个账号一个账号重复填。
     """
     out = []
-    gs = load_global_settings() or {}
+    gs = _cached_settings(copy=False) or {}     # 只读
     for plat, d, field in (("qwhdhub", _data_root() / "configs", "app_token"),
                            ("BASS", _data_root() / "configs_fj", "bearer_token")):
         if not d.exists():
@@ -1752,6 +1855,7 @@ def _act_sched_apply_all(body, accts):
         names.append(f"{SCHED_CN.get(kind, name)} {t}")
     with _SCHED_LOCK:
         _SCHED_CACHE["at"] = 0.0
+        _SCHED_CACHE["floor"] = _SCHED_CACHE["seq"]
     cmd = (WindowsScheduler.command("\n".join(parts)) if IS_WIN
            else _unix_sched_command("register", parts, pyw))
     r = _start("一键配置全部计划任务", cmd, need_py=False)
@@ -1765,6 +1869,7 @@ def _act_sched_unreg_all(body, accts):
            else _unix_sched_command("unregister_all"))
     with _SCHED_LOCK:
         _SCHED_CACHE["at"] = 0.0
+        _SCHED_CACHE["floor"] = _SCHED_CACHE["seq"]
     return _start("注销全部计划任务", cmd, need_py=False)
 
 
@@ -1773,6 +1878,7 @@ def _act_sched_refresh(body, accts):
     # 前端等两秒再调这个，就能立刻看到新状态）
     with _SCHED_LOCK:
         _SCHED_CACHE["at"] = 0.0
+        _SCHED_CACHE["floor"] = _SCHED_CACHE["seq"]
     return {"ok": True, "sched": _sched_state(ttl=0.0)}
 
 
@@ -1834,7 +1940,10 @@ def do_action(body: dict):
     if fn is None:
         return {"ok": False, "err": f"未知动作 {act}"}
     accts = scan_accounts()
-    return fn(body, accts)
+    try:
+        return fn(body, accts)
+    finally:
+        _invalidate_read_cache()     # 动作可能写了策略/设置/邮件配置：保存后立即读到新值
 
 
 # ======================================================================
@@ -1848,7 +1957,7 @@ def _month_sums(s: dict) -> dict:
     月度量从 history 现算，不动历史数据结构，老数据也立刻可用；
     history 保留 45 条，保证一整月都算得全。
     """
-    prefix = datetime.now().strftime("%Y-%m")
+    prefix = TODAY()[:7]
     flow = 0.0
     tasks = 0
     feeds = 0
@@ -1881,7 +1990,9 @@ def _stats_for(st: dict, plat: str, key: str, shared_keys: set) -> dict:
 
 def build_state():
     import features
-    st = load_stats()
+    # 共享缓存对象 + 逐条浅拷：下面 v.update(...) 只改拷贝，history 等嵌套只读
+    st = {k: (dict(v) if isinstance(v, dict) else v)
+          for k, v in _cached_json(_data_dir() / "stats.json", {}, copy=False).items()}
     accts = scan_accounts()
     env_ok, env_msg = preflight()
     for k, v in st.items():
@@ -1901,6 +2012,7 @@ def build_state():
         item = {**a, "stats_key": stats_key(a["plat"], a["key"]), "stats": s}
         enriched.append(item)
         g["plats"][a["plat"]] = item
+    mail = _cached_json(_data_dir() / "mail_settings.json", {}, copy=False) or {}   # 只读一次
     return {
         "wip_features": [{"id": "zhangzhou" if key == "flipcard" else key, **features.WIP_FEATURES[key], "enabled": features.is_enabled(key)} for key in ("coclucky", "cut", "fjclock", "coc", "qqt", "satisfaction", "flipcard")],
         "version": VERSION,
@@ -1910,11 +2022,12 @@ def build_state():
         "eff": efficiency(),
         "task": {"running": RUNNER.running, "label": RUNNER.label},
         "bass_files": [str(f.relative_to(_data_root())) for f in account_configs(_data_root() / "configs_fj")] if (_data_root() / "configs_fj").exists() else [],
-        "flowbank": _load_json_safe(_data_dir() / "flowbank_state.json"),
-        "daily": _load_json_safe(_data_dir() / "daily_state.json"),
-        "luck": _load_json_safe(_data_dir() / "luck_state.json"),
-        "xunbao": _load_json_safe(_data_dir() / "xunbao_state.json"),
-        "xxl": _load_json_safe(_data_dir() / "xxl_state.json"),
+        # 以下 copy=False：随即序列化，只读
+        "flowbank": _cached_json(_data_dir() / "flowbank_state.json", {}, copy=False),
+        "daily": _cached_json(_data_dir() / "daily_state.json", {}, copy=False),
+        "luck": _cached_json(_data_dir() / "luck_state.json", {}, copy=False),
+        "xunbao": _cached_json(_data_dir() / "xunbao_state.json", {}, copy=False),
+        "xxl": _cached_json(_data_dir() / "xxl_state.json", {}, copy=False),
         "awards": _awards_view(),
         "seckill_sessions": _list_seckill_sessions(),
         "sched": _sched_state(),
@@ -1922,10 +2035,9 @@ def build_state():
         "sched_logs": SCHED_LOG,
         "sched_cn": SCHED_CN,
         "env": {"ok": env_ok, "msg": env_msg},
-        "policy": load_policy(),
-        "settings": load_global_settings(),
-        "mail": {**(_load_json_safe(_data_dir() / "mail_settings.json") or {}),
-                 "password": "******" if (_load_json_safe(_data_dir() / "mail_settings.json") or {}).get("password") else ""},
+        "policy": _cached_policy(copy=False),
+        "settings": _cached_settings(copy=False),
+        "mail": {**mail, "password": "******" if mail.get("password") else ""},
         # 最近被吞掉的异常：排障时先看这里，就知道「是哪一处静默失败」
         "diagnostics": {"swallowed": swallowed_diagnostics()},
     }
@@ -1971,7 +2083,8 @@ def _awards_view(limit=40) -> dict:
 
     today = TODAY()
     month = today[:7]
-    recs = C.load_awards()          # 新的在前
+    # 只缓存「读文件 + 按当前规则重判」这层；today/month 汇总每次现算，跨天自然更新
+    recs = _cached_value(C.AWARDS_FILE, C.load_awards, copy=False)   # 新的在前；本函数只读
     recent = []
     recent_total = 0
     for r in recs:
@@ -2067,7 +2180,10 @@ def _awards_view(limit=40) -> dict:
 
 
 _SCHED_KIND_BY_NAME = {v[0]: k for k, v in SCHED_DEF.items()}
-_SCHED_CACHE = {"at": 0.0, "data": [], "ok": None, "th": None}
+# seq/written/floor：每次读取领一个序号，只有比已写入的更新、且晚于最近一次
+# 失效（注册/注销/显式刷新）才允许写回 —— 防止过期的后台读覆盖新结果。
+_SCHED_CACHE = {"at": 0.0, "data": [], "ok": None, "th": None, "seq": 0, "written": 0, "floor": 0}
+_SCHED_FAIL_BACKOFF = 60.0   # 读失败后把时间戳往回拨这么多，90s ttl 下约 30s 后重试
 _SCHED_LOCK = threading.Lock()
 
 
@@ -2091,21 +2207,24 @@ def _sched_wait(timeout: float = 20.0):
 
 
 def _sched_state(ttl: float = 90.0) -> list:
-    """取计划任务状态；缓存冷且允许异步时，先返回旧值并让后台去读。
+    """取计划任务状态：stale-while-revalidate，绝不让请求线程等 PowerShell。
 
     读一次要起 PowerShell（最长 12 秒）。原先它挡在 /api/state 里，
     首屏要等它读完才渲染 —— 打开程序先白屏十几秒。
+
+    ttl > 0 时只走缓存：没过期直接返回；过期了也先返回旧值，交给后台线程
+    去刷新（同一时刻最多一个刷新在跑）。ttl <= 0 是显式同步读（注册/注销后
+    要立刻读真值），保持原来的阻塞语义。
     """
+    if ttl <= 0:
+        return _sched_read_sync()
     now = time.time()
     with _SCHED_LOCK:
         if now - _SCHED_CACHE["at"] < ttl:
             return _SCHED_CACHE["data"]
-        cold = _SCHED_CACHE["at"] == 0.0
-    if ttl > 0 and cold:
-        _sched_bg_refresh()
-        with _SCHED_LOCK:
-            return _SCHED_CACHE["data"]
-    return _sched_read_sync()
+    _sched_bg_refresh()
+    with _SCHED_LOCK:
+        return _SCHED_CACHE["data"]
 
 
 def _sched_read_sync() -> list:
@@ -2117,6 +2236,8 @@ def _sched_read_sync() -> list:
     每次读取都要起一个 PowerShell，所以由 _sched_state 负责缓存与异步；
     读取失败（被策略拦 / 超时）时返回上一次的结果，不抛给页面。
     """
+    with _SCHED_LOCK:
+        _SCHED_CACHE["seq"] = my = _SCHED_CACHE.get("seq", 0) + 1
     now = time.time()
     data = None
     try:
@@ -2137,8 +2258,13 @@ def _sched_read_sync() -> list:
         data = None
     if data is None:
         with _SCHED_LOCK:
+            if not _sched_may_write(my):
+                return _SCHED_CACHE["data"]
             # 读失败与「一个都没注册」要分得开，否则界面会把新用户误报成被策略拦
             _SCHED_CACHE["ok"] = False
+            # 失败也记时间（按 90s 缓存折算约 30s 后再试）：否则每秒一次的轮询
+            # 会让后台一个接一个地起 PowerShell。
+            _SCHED_CACHE["at"] = now - _SCHED_FAIL_BACKOFF
             return _SCHED_CACHE["data"]
 
     out = []
@@ -2161,10 +2287,18 @@ def _sched_read_sync() -> list:
             "code": code,
         })
     with _SCHED_LOCK:
+        if not _sched_may_write(my):
+            return _SCHED_CACHE["data"]     # 已有更新的结果或期间失效过：丢弃本次
+        _SCHED_CACHE["written"] = my
         _SCHED_CACHE["at"] = now
         _SCHED_CACHE["data"] = out
         _SCHED_CACHE["ok"] = True
     return out
+
+
+def _sched_may_write(my: int) -> bool:
+    """调用方持 _SCHED_LOCK。"""
+    return my > _SCHED_CACHE.get("written", 0) and my > _SCHED_CACHE.get("floor", 0)
 
 
 def _list_seckill_sessions() -> list:
@@ -2201,10 +2335,8 @@ def _list_seckill_sessions() -> list:
 
 
 def _load_json_safe(p: Path):
-    try:
-        return json.loads(p.read_text(encoding="utf-8"))
-    except Exception:
-        return {}
+    """读一份状态 json；文件没变时命中 mtime 缓存（返回深拷贝）。"""
+    return _cached_json(p, {})
 
 
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]", "::1"}
