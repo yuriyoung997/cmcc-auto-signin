@@ -175,6 +175,66 @@ def load_json(path, default=None):
         return default if default is not None else {}
 
 
+def _backup_corrupt_json(path, raw, ctx, exc=None):
+    """把解析不了的原文件另存为 <name>.corrupt-<时间戳>，返回备份路径。
+
+    只备份不删除：随后的保存会用默认值重写正式文件，但用户原来的内容
+    （可能只坏了一个字符）还能从副本里捞回来。
+    """
+    path = Path(path)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    dest = path.with_name(f"{path.name}.corrupt-{stamp}")
+    n = 2
+    while dest.exists():          # 同一秒内连坏两次也不互相覆盖
+        dest = path.with_name(f"{path.name}.corrupt-{stamp}-{n}")
+        n += 1
+    try:
+        dest.write_bytes(raw)
+    except OSError as e:
+        _swallow(f"{ctx}.backup", e)
+        print(f"  [配置] {path.name} 无法解析且备份失败（{e}），放弃本次写入以免覆盖原文件")
+        raise
+    _swallow(f"{ctx}.corrupt", exc)
+    print(f"  [配置] {path.name} 无法解析，原文件已备份为 {dest.name}，本次按默认值继续")
+    return dest
+
+
+def _load_state_json(path, default=None, backup=False):
+    """读一份状态 json，并把「文件不存在」和「内容坏了」分开处理。
+
+    - 文件不存在 → 默认值（行为同 load_json）；
+    - 解析失败/类型不符 → 回退默认值；``backup=True``（写路径，即 update_json
+      马上要用默认值覆盖它）时先备份成 `<name>.corrupt-<时间戳>`。只读路径
+      不备份：控制台每次轮询都会读策略/设置，坏文件会被备份成成百上千份；
+    - 权限错误等 OSError → 记警告后回退默认值（与 load_json 一致），
+      但不当成「文件不存在」，也不做损坏备份（内容根本没读到）。
+    """
+    p = Path(path)
+    empty = default if default is not None else {}
+    try:
+        raw = p.read_bytes()
+    except FileNotFoundError:
+        return copy.deepcopy(empty)
+    except OSError as e:
+        _swallow("json.read", e)
+        print(f"  [配置] 读取 {p.name} 失败（{e}），本次按默认值继续")
+        return copy.deepcopy(empty)
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except ValueError as e:        # 含 UnicodeDecodeError
+        if backup:
+            _backup_corrupt_json(p, raw, "json.parse", e)
+        else:
+            _swallow("json.parse", e)
+        return copy.deepcopy(empty)
+    if isinstance(empty, (dict, list)) and not isinstance(data, type(empty)):
+        # 类型不符（例如该是对象的文件里是数组）同样算内容异常
+        if backup:
+            _backup_corrupt_json(p, raw, "json.type", None)
+        return copy.deepcopy(empty)
+    return data
+
+
 def _open_lock_file(lock_path, deadline):
     """打开锁文件；Windows 上并发新建同名文件会被短时独占（杀软/删除挂起），重试。
 
@@ -245,9 +305,13 @@ def file_lock(path, timeout=20.0):
 
 
 def update_json(path, mutate, default=None, indent=1):
-    """跨进程安全地读-改-写一份 json；mutate(obj) 就地修改，返回改完的对象。"""
+    """跨进程安全地读-改-写一份 json；mutate(obj) 就地修改，返回改完的对象。
+
+    读取走 _load_state_json：文件坏了会先备份再回退默认值，
+    这次写入就不会把损坏但可能可恢复的内容静默覆盖掉。
+    """
     with file_lock(path):
-        obj = load_json(path, default if default is not None else {})
+        obj = _load_state_json(path, default, backup=True)
         mutate(obj)
         atomic_write_json(path, obj, indent=indent)
         return obj
@@ -731,20 +795,26 @@ def _deep_merge(base: dict, extra: dict) -> dict:
 
 
 def load_policy() -> dict:
-    """读取自动策略；缺字段用默认值补齐，文件坏了也不影响运行。"""
-    try:
-        data = load_json(POLICY_FILE, default=None) or {}
-    except Exception:
-        data = {}
+    """读取自动策略；缺字段用默认值补齐，文件坏了先备份再回退默认值。"""
+    data = _load_state_json(POLICY_FILE, {})
     return _deep_merge(POLICY_DEFAULT, data if isinstance(data, dict) else {})
 
 
 def save_policy(patch: dict) -> dict:
-    """把 patch 合并进现有策略并落盘，返回合并后的完整策略。"""
-    merged = _deep_merge(load_policy(), patch or {})
-    merged["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    POLICY_FILE.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_json(POLICY_FILE, merged, indent=2)
+    """把 patch 合并进现有策略并落盘，返回合并后的完整策略。
+
+    走 update_json 的「锁内读-改-写」：两次保存并发读到同一快照时，
+    后写的不会整份覆盖先写的改动。
+    """
+    merged = {}
+
+    def mutate(cur):
+        merged.update(_deep_merge(_deep_merge(POLICY_DEFAULT, cur), patch or {}))
+        merged["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        cur.clear()
+        cur.update(merged)
+
+    update_json(POLICY_FILE, mutate, default={}, indent=2)
     return merged
 
 
@@ -854,18 +924,27 @@ def assert_safe_url(url: str, allowed_hosts=None, allow_http: bool = False):
 
 
 def load_global_settings() -> dict:
-    """读设置页的全局配置。文件缺失或损坏都返回空字典。"""
-    st = load_json(GLOBAL_SETTINGS_FILE, {}) or {}
+    """读设置页的全局配置。文件缺失回退空字典；内容坏了先备份再回退。"""
+    st = _load_state_json(GLOBAL_SETTINGS_FILE, {})
     return st if isinstance(st, dict) else {}
 
 
 def save_global_settings(patch: dict) -> dict:
-    """写全局配置（只改传入的字段，其余保留）。"""
-    cur = load_global_settings()
-    for k, v in (patch or {}).items():
-        cur[k] = v
-    atomic_write_json(GLOBAL_SETTINGS_FILE, cur, indent=1)
-    return cur
+    """写全局配置（只改传入的字段，其余保留）。
+
+    同样走 update_json 的锁内读-改-写，避免并发保存丢字段。
+    """
+    merged = {}
+
+    def mutate(cur):
+        merged.update(cur)
+        for k, v in (patch or {}).items():
+            merged[k] = v
+        cur.clear()
+        cur.update(merged)
+
+    update_json(GLOBAL_SETTINGS_FILE, mutate, default={}, indent=1)
+    return merged
 
 
 def pushplus_token_ok(token) -> bool:
@@ -1121,6 +1200,12 @@ def _norm(resp):
         j = resp.json()
     except Exception:
         return {"ok": False, "code": -1, "msg": "响应不是合法 JSON", "data": None}
+    if not isinstance(j, dict):
+        # 合法 JSON 但不是对象（数组/字符串/数字）：属于协议异常，不是网络异常。
+        # code=-2 不在任何 retry_codes 里，调用方不会重试；以前这里 j.get 抛
+        # AttributeError，被 api_get/api_post 当成网络错误白白重发一遍。
+        # data 置 None：不少调用方不看 ok 就 (data or {}).get(...)，塞数组/字符串会崩。
+        return {"ok": False, "code": -2, "msg": "响应格式异常（非对象）", "data": None}
     ok = bool(j.get("success")) or str(j.get("code")) in ("0", "0000", "200")
     return {"ok": ok, "code": j.get("code"), "msg": j.get("msg"), "data": j.get("data")}
 
@@ -1135,6 +1220,15 @@ def _refresh_ts(payload):
         payload["timestamp"] = now_ms() if isinstance(old, str) else int(now_ms())
 
 
+def _net_error_msg(exc) -> str:
+    """把请求异常翻成能区分原因的一句话（超时 / 连接失败 / 其它网络错误）。"""
+    if isinstance(exc, requests.exceptions.Timeout):
+        return f"网络异常(超时): {exc}"
+    if isinstance(exc, requests.exceptions.ConnectionError):
+        return f"网络异常(连接失败): {exc}"
+    return f"网络异常: {exc}"
+
+
 def api_get(session, url, params=None, retries=1, timeout=25, retry_codes=("-100",)):
     """GET 调用。命中 retry_codes 时刷新时间戳并退避重试。"""
     params = dict(params or {})
@@ -1145,8 +1239,12 @@ def api_get(session, url, params=None, retries=1, timeout=25, retry_codes=("-100
             if res["ok"] or str(res.get("code")) not in retry_codes or attempt >= retries:
                 return res
             last = res
+        except requests.exceptions.RequestException as e:
+            last = {"ok": False, "code": -1, "msg": _net_error_msg(e), "data": None}
         except Exception as e:
-            last = {"ok": False, "code": -1, "msg": f"网络异常: {e}", "data": None}
+            # 非网络异常（响应解析/代码错误）：仍返回 dict 保持调用方契约，
+            # 但重发同样的请求只会重复失败，直接收手。
+            return {"ok": False, "code": -1, "msg": f"内部错误: {e}", "data": None}
         if attempt < retries:
             time.sleep(2.5)
             _refresh_ts(params)
@@ -1163,8 +1261,11 @@ def api_post(session, url, body=None, retries=1, timeout=25, retry_codes=("-100"
             if res["ok"] or str(res.get("code")) not in retry_codes or attempt >= retries:
                 return res
             last = res
+        except requests.exceptions.RequestException as e:
+            last = {"ok": False, "code": -1, "msg": _net_error_msg(e), "data": None}
         except Exception as e:
-            last = {"ok": False, "code": -1, "msg": f"网络异常: {e}", "data": None}
+            # 同 api_get：非网络异常不重试。
+            return {"ok": False, "code": -1, "msg": f"内部错误: {e}", "data": None}
         if attempt < retries:
             time.sleep(3.5)
             _refresh_ts(body)

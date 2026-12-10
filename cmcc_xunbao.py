@@ -513,7 +513,7 @@ def _run_activity(api, tag, phone_hint, args):
         code = str(r.get("code"))
         if not r.get("ok"):
             print(f"    [{rolls + 1}] 投掷失败 code={code} {r.get('msg')}")
-            if code == "-1":
+            if code in ("-1", "-2"):   # 本地网络/协议异常：服务端可能已扣骰，不再连投
                 break
             time.sleep(2.0)
             continue
