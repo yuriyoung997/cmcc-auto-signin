@@ -39,6 +39,17 @@ package-lock.json
 *.ico
 *.bat
 
+# Untracked large artefacts and one-off debug scripts that must not bloat the
+# build context; the two probes below are called by console buttons, keep them.
+*.apk
+*.old
+_archive/
+_reverse/
+har_analysis/
+probe_*.py
+!probe_fj.py
+!probe_coupon_life.py
+
 # Container files are harmless but keep the context small
 Dockerfile
 docker-compose.yml

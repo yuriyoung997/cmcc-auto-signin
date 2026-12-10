@@ -199,6 +199,15 @@ class TestContainerArtifacts(unittest.TestCase):
                         "incoming_har/", "logs/", "secrets/", "*.exe"):
             self.assertIn(pattern, lines)
 
+    def test_dockerignore_excludes_large_untracked_artifacts(self):
+        lines = {x.strip() for x in self._read(".dockerignore").splitlines()}
+        for pattern in ("*.apk", "*.old", "_archive/", "_reverse/",
+                        "har_analysis/", "probe_*.py"):
+            self.assertIn(pattern, lines)
+        # 控制台按钮直接调用这两个探针，不能一起被排除
+        self.assertIn("!probe_fj.py", lines)
+        self.assertIn("!probe_coupon_life.py", lines)
+
     def test_compose_persists_data_and_injects_secret(self):
         text = self._read("docker-compose.yml")
         self.assertIn("CMCC_DATA_DIR: /data", text)

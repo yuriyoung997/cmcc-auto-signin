@@ -1,5 +1,5 @@
 import {
-  $, store, hooks, html, setHtml, setHidden, colorize, copyText, setBusy,
+  $, store, hooks, html, setHtml, setHidden, colorize, copyText, setBusy, fetchJsonTimeout,
 } from './core.js';
 import { getCap, capPush, capEnd } from './runner.js';
 
@@ -94,14 +94,20 @@ export function clearConsole(){
 }
 
 let _logsInFlight=false;
+const LOGS_TIMEOUT_MS=10000;
 export async function pullLogs(){
   if(_logsInFlight)return;
   _logsInFlight=true;
   const cons=getCons();
   try{
     let r;
-    try{r=await(await fetch('/api/logs?since='+store.logSeq)).json();}catch(_){return;}
-    if(r.lines&&r.lines.length){
+    try{
+      const res=await fetchJsonTimeout('/api/logs?since='+store.logSeq,LOGS_TIMEOUT_MS);
+      if(!res.ok)return;
+      r=res.data;
+    }catch(_){return;}
+    if(!r||typeof r!=='object')return;
+    if(Array.isArray(r.lines)&&r.lines.length){
       const atBottom=cons?(cons.scrollHeight-cons.scrollTop-cons.clientHeight<45):true;
       const kw=_filterKw();
       const hasFilter=_logLevel!=='all'||!!kw;

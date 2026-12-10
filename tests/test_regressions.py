@@ -276,6 +276,29 @@ class TestRunAllRouting(unittest.TestCase):
         for line in (award, weekly, log, "@@RESULT {}"):
             self.assertEqual(output.count(line), 1)
 
+    def test_run_script_keeps_result_line_longer_than_tail(self):
+        """@@RESULT 行比 1500 字符的 tail 还长时，被截断会让 parse_result 什么都拿不到。"""
+        payload = {"plat": "qwhd", "token": "ok", "sign_days": 27,
+                   "pad": "x" * 1600}
+        result = common.RESULT_MARK + json.dumps(payload, ensure_ascii=False)
+        reply = types.SimpleNamespace(returncode=0, stdout="普通日志\n" + result + "\n", stderr="")
+        with mock.patch.object(run_all.subprocess, "run", return_value=reply):
+            _, ok, _, output = run_all.run_script(ROOT / "cmcc_sign.py", Path("test.json"), [], 10)
+        self.assertTrue(ok)
+        self.assertEqual(common.parse_result(output), payload)
+
+    def test_run_script_keeps_result_line_before_tail(self):
+        """@@RESULT 之后还有一大段日志时，结果行落在 tail 之外也不能丢。"""
+        payload = {"plat": "bass", "token": "ok", "fodder": 750}
+        result = common.RESULT_MARK + json.dumps(payload, ensure_ascii=False)
+        noise = "尾部噪音\n" * 400
+        reply = types.SimpleNamespace(returncode=0,
+                                     stdout="普通日志\n" + result + "\n" + noise, stderr="")
+        with mock.patch.object(run_all.subprocess, "run", return_value=reply):
+            _, ok, _, output = run_all.run_script(ROOT / "cmcc_fj.py", Path("test.json"), [], 10)
+        self.assertTrue(ok)
+        self.assertEqual(common.parse_result(output), payload)
+
     def test_run_script_reports_timeout(self):
         with tempfile.TemporaryDirectory() as tmp:
             conf = Path(tmp) / "a.json"

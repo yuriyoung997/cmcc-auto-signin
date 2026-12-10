@@ -77,6 +77,27 @@ export function setHtml(el,content){
   node.innerHTML=_renderHtmlVal(content);
 }
 
+// 有界等待的 JSON 请求：连同响应体读取一起限时。AbortController 可用时真正中止请求；
+// 不可用时靠计时器竞速，调用方也一定能在 ms 内拿到结果或异常，轮询不会被挂死。
+// 非 2xx 不读响应体，返回 {ok:false,status}；网络错误、超时、JSON 解析失败一律 reject。
+export function fetchJsonTimeout(url,ms){
+  const ctrl=typeof AbortController!=='undefined'?new AbortController():null;
+  let timer=null;
+  const req=(async()=>{
+    const r=await fetch(url,ctrl?{signal:ctrl.signal}:undefined);
+    if(!r||!r.ok)return {ok:false,status:(r&&r.status)||0,data:null};
+    return {ok:true,status:r.status,data:await r.json()};
+  })();
+  req.catch(()=>{});  // 超时胜出后请求再失败，别变成未处理的 rejection
+  const timeout=new Promise((_,reject)=>{
+    timer=setTimeout(()=>{
+      if(ctrl)ctrl.abort();
+      const e=new Error('请求超时');e.name='TimeoutError';reject(e);
+    },ms);
+  });
+  return Promise.race([req,timeout]).finally(()=>clearTimeout(timer));
+}
+
 export function mask(p){return p.length===11?p.slice(0,3)+'****'+p.slice(7):p;}
 export function fy(n){const v=Math.round((n||0)*100)/100;return Number.isInteger(v)?String(v):v.toFixed(2);}
 export function awFmt(mb){return mb>=1024?(mb/1024).toFixed(2)+'GB':((mb||0)?Math.round(mb)+'MB':'0MB');}

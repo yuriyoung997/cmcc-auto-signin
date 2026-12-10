@@ -1,7 +1,7 @@
 import {
   $, store, registerHooks, TITLES, html, setHtml, setTone,
   sessLeftMin, toast, clearErr, closeModal, toggleAppear, toggleTheme,
-  zoomBy, zoomReset, initCoreUi, setBusy, act, cf,
+  zoomBy, zoomReset, initCoreUi, setBusy, act, cf, fetchJsonTimeout,
 } from './js/core.js';
 import {
   renderEnv, renderNavBadges, renderTodo, renderKpiAndCards,
@@ -128,28 +128,48 @@ export function renderSmart(){
 }
 
 // ---------------- 统一轮询调度 + 自愈 ----------------
-let _stateFail=0,_stateSig='',_pollTimer=null,_stateInFlight=false;
+let _stateFail=0,_stateSig='',_pollTimer=null,_stateInFlight=false,_pollGen=0;
 const FAIL_RELOAD_KEY='cmcc_fail_reloaded';
+const STATE_TIMEOUT_MS=10000;
 
-function schedulePoll(ms){clearTimeout(_pollTimer);_pollTimer=setTimeout(tick,ms);}
+function schedulePoll(ms){_pollGen++;clearTimeout(_pollTimer);_pollTimer=setTimeout(tick,ms);}
 export function kickPoll(fast){schedulePoll(fast?160:1200);}
+
+// 失败自愈：非 2xx、返回体缺 task、超时与网络异常都走这里，保留上次有效状态。
+function stateFailed(reason){
+  _stateFail++;
+  _stateSig='';
+  setHtml('envBox',html`<div class="envbar">连不上控制台服务（${reason}），请确认程序仍在运行后刷新页面。</div>`);
+  let reloaded=false;
+  try{reloaded=sessionStorage.getItem(FAIL_RELOAD_KEY)==='1';}catch(_){}
+  if(_stateFail>=5&&!reloaded){
+    try{sessionStorage.setItem(FAIL_RELOAD_KEY,'1');}catch(_){}
+    location.reload();
+  }
+}
+
+function authFailed(status){
+  _stateSig='';
+  setHtml('envBox',html`<div class="envbar">控制台拒绝访问（HTTP ${status}），请检查访问地址或令牌后手动刷新页面。</div>`);
+}
 
 export async function pullState(){
   if(_stateInFlight)return;
   _stateInFlight=true;
   let rawData;
   try{
-    try{rawData=await(await fetch('/api/state')).json();}
-    catch(e){
-      _stateFail++;
-      _stateSig='';
-      setHtml('envBox',html`<div class="envbar">连不上控制台服务（${e&&e.message||e}），请确认程序仍在运行后刷新页面。</div>`);
-      let reloaded=false;
-      try{reloaded=sessionStorage.getItem(FAIL_RELOAD_KEY)==='1';}catch(_){}
-      if(_stateFail>=5&&!reloaded){
-        try{sessionStorage.setItem(FAIL_RELOAD_KEY,'1');}catch(_){}
-        location.reload();
-      }
+    let res;
+    try{res=await fetchJsonTimeout('/api/state',STATE_TIMEOUT_MS);}
+    catch(e){stateFailed((e&&e.message)||String(e));return;}
+    // 401/403 是访问被拒（Host/Origin/令牌不对），刷新页面也好不了：
+    // 单独提示、不计入自愈次数，避免 sessionStorage 不可用时反复自动刷新。
+    if(res.status===401||res.status===403){authFailed(res.status);return;}
+    // 非 2xx 的响应体也可能是合法 JSON，不校验会把它当状态写进 store，
+    // 随后 rawData.task.running 直接抛 TypeError。
+    if(!res.ok){stateFailed('HTTP '+res.status);return;}
+    rawData=res.data;
+    if(!rawData||typeof rawData!=='object'||!rawData.task||typeof rawData.task!=='object'){
+      stateFailed('返回数据异常');
       return;
     }
     _stateFail=0;
@@ -168,8 +188,16 @@ export async function pullState(){
 }
 
 async function tick(){
+  const gen=_pollGen;
+  try{
+    await Promise.all([pullState(), pullLogs()]);
+  }catch(_){
+    // 渲染或解析抛错都不能让轮询停摆：下面照常安排下一轮
+  }
+  // 等待期间已有更新的调度（切回可见时的 kickPoll、操作后的刷新），旧一轮不再覆盖它
+  if(gen!==_pollGen)return;
+  // 可见性在请求返回后再读：隐藏时发出的一轮，不能拿过期的「隐藏」去停掉轮询
   const hidden=document.visibilityState==='hidden';
-  await Promise.all([pullState(), pullLogs()]);
   const STATE=store.state, cap=getCap();
   const running=!!((STATE&&STATE.task&&STATE.task.running)||store.lastRunning||(cap&&cap.armed));
   if(hidden&&!running){clearTimeout(_pollTimer);return;}  // 页面隐藏且无任务：停止轮询，切回可见时 kickPoll 恢复

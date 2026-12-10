@@ -32,7 +32,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from common import (RotatingLog, Tee, account_configs, app_base, atomic_write_json, child_cmd, file_lock,
+from common import (RotatingLog, Tee, RESULT_MARK, account_configs, app_base, atomic_write_json, child_cmd, file_lock,
                     collect_notify_settings, load_awards,
                     load_json, load_policy, notify, notify_credentials, notify_once, parse_result,  # noqa: F401  测试用 mock.patch.object 按字符串引用 run_all.notify，须保留
                     stats_key, update_json, script_path)   # 导入即固定 UTF-8 输出
@@ -576,7 +576,16 @@ def run_script(script: Path, conf: Path, args: list, timeout: int,
             for line in out.splitlines():
                 if "追剧领福利" in line and "抽奖" in line and line not in tail:
                     buf.append(line)
+            # @@RESULT 是 parse_result 取数的唯一来源。JSON 行可能比 tail 还长，
+            # 或被 tail 从中间截断，那样整批结果就丢了——完整行必须补回来。
+            result_line = None
+            for line in out.splitlines():
+                if line.strip().startswith(RESULT_MARK):
+                    result_line = line
             buf.append(tail)
+            # 放在 tail 之后，parse_result 反向取最后一条时才不会被 tail 里的旧结果抢先。
+            if result_line is not None and result_line not in tail:
+                buf.append(result_line)
         if weekly_limit in err:
             buf.append(f"  {weekly_limit}")
         if not ok:

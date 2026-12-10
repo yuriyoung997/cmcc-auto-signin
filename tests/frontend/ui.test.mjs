@@ -25,14 +25,20 @@ const apiCalls = [];
 let mockState = null;
 let mockActionHandler = null;
 let mockLogs = { lines: [], running: false, label: '' };
+let stateResponseOverride = null;
+let stateFetchError = null;
+let logsFetchImpl = null;
 
 globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
   if (u.startsWith('/api/state')) {
-    return { json: async () => structuredClone(mockState) };
+    if (stateFetchError) throw stateFetchError;
+    if (stateResponseOverride) return stateResponseOverride;
+    return { ok: true, status: 200, json: async () => structuredClone(mockState) };
   }
   if (u.startsWith('/api/logs')) {
-    return { json: async () => structuredClone(mockLogs) };
+    if (logsFetchImpl) return logsFetchImpl();
+    return { ok: true, status: 200, json: async () => structuredClone(mockLogs) };
   }
   if (u.startsWith('/api/action')) {
     const body = JSON.parse(init.body || '{}');
@@ -49,7 +55,7 @@ globalThis.fetch = async (url, init = {}) => {
   throw new Error('Unexpected fetch: ' + u);
 };
 
-const { boot, navTo, pullState, render } = await import('../../static/app.js');
+const { boot, navTo, pullState, render, kickPoll } = await import('../../static/app.js');
 const { store, setBusy, clearErr } = await import('../../static/js/core.js');
 const { pullLogs, clearConsole } = await import('../../static/js/logs.js');
 
@@ -137,6 +143,9 @@ function resetEnv() {
   apiCalls.length = 0;
   mockActionHandler = null;
   mockLogs = { lines: [], running: false, label: '' };
+  stateResponseOverride = null;
+  stateFetchError = null;
+  logsFetchImpl = null;
   mockState = makeSampleState();
   store.state = structuredClone(mockState);
   clearErr();
@@ -146,6 +155,25 @@ function resetEnv() {
   document.getElementById('modal').classList.remove('on');
   navTo('dash');
   render();
+}
+
+// 用假的定时器跑一轮 tick，返回本轮安排过的延时（毫秒）。
+async function runOneTick() {
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  const timers = [];
+  globalThis.setTimeout = (fn, ms) => { timers.push({ fn, ms }); return timers.length; };
+  globalThis.clearTimeout = () => {};
+  try {
+    kickPoll(true);
+    const pending = timers.shift();
+    assert.equal(pending.ms, 160);
+    await pending.fn();
+    return timers.map((t) => t.ms);
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+    globalThis.clearTimeout = realClearTimeout;
+  }
 }
 
 test('1. pullState renders todo, 5 KPIs, account cards, ledger fold/filter', async () => {
@@ -473,6 +501,185 @@ test('15. luck/xunbao/flowbank show compact cards for live accounts only', () =>
   assert.ok(adv.querySelector('#bFeed'));
   assert.equal(document.querySelectorAll('#p-bass details.guide').length, 1);
   assert.ok(document.getElementById('bassGuide'));
+});
+
+test('16. non-2xx JSON state is treated as failure and polling continues', async () => {
+  resetEnv();
+  const prev = store.state;
+  const envBox = document.getElementById('envBox');
+  envBox.textContent = '';
+  // 403 但 body 是合法 JSON：以前会被当成正常状态写进 store，随后 task.running 抛 TypeError
+  stateResponseOverride = { ok: false, status: 403, json: async () => ({ error: 'forbidden' }) };
+
+  await pullState();
+  assert.equal(store.state, prev, '失败响应不能覆盖上次有效状态');
+  assert.ok(envBox.textContent.includes('403'), '应走失败提示分支');
+
+  const delays = await runOneTick();
+  assert.ok(delays.includes(15000), '失败后仍要安排下一次轮询');
+
+  // 恢复成功后应能正常写入，并重置失败计数
+  stateResponseOverride = null;
+  await pullState();
+  assert.notEqual(store.state, prev);
+  assert.equal(store.state.task.running, false);
+});
+
+test('17. a thrown pullState error still schedules the next poll', async () => {
+  resetEnv();
+  stateFetchError = new Error('network down');
+  const delays = await runOneTick();
+  assert.ok(delays.includes(15000), 'pullState 抛错后不能停止轮询');
+
+  stateFetchError = null;
+  await pullState();
+  assert.equal(store.state.task.running, false);
+});
+
+let _fakeTimerSeq = 100000;
+// 手动驱动的假定时器：返回 { timers, cleared, fire(ms), restore() }
+function fakeTimers() {
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  const timers = [];
+  const cleared = new Set();
+  // id 全局递增：模块里残留的旧计时器 id（_pollTimer）不能和本轮的新 id 撞上
+  globalThis.setTimeout = (fn, ms) => { const id = ++_fakeTimerSeq; timers.push({ id, fn, ms }); return id; };
+  globalThis.clearTimeout = (id) => { if (id != null) cleared.add(id); };
+  return {
+    timers, cleared,
+    fire(ms) { timers.filter((t) => t.ms === ms && !cleared.has(t.id)).forEach((t) => { cleared.add(t.id); t.fn(); }); },
+    restore() { globalThis.setTimeout = realSetTimeout; globalThis.clearTimeout = realClearTimeout; },
+  };
+}
+const flush = () => new Promise((r) => setImmediate(r));
+
+test('18. an exception thrown while rendering logs still schedules the next poll', async () => {
+  resetEnv();
+  // lines 里混进 null：pullLogs 在渲染阶段抛 TypeError，tick 真正收到 rejection
+  mockLogs = { lines: [null], running: false, label: '' };
+  const delays = await runOneTick();
+  assert.ok(delays.includes(15000), 'pullLogs 抛错后不能停止轮询');
+  mockLogs = { lines: [], running: false, label: '' };
+  await pullLogs();  // in-flight 标志已释放，再调不会被跳过或抛错
+});
+
+test('19. a hanging logs request times out and polling continues', async () => {
+  resetEnv();
+  logsFetchImpl = () => new Promise(() => {});  // 永不返回
+  const ft = fakeTimers();
+  try {
+    kickPoll(true);
+    const kick = ft.timers.find((t) => t.ms === 160);
+    const running = kick.fn();
+    await flush();
+    ft.fire(10000);  // 触发请求超时
+    await running;
+    assert.ok(ft.timers.some((t) => t.ms === 15000), '日志请求挂起时也要安排下一轮');
+  } finally {
+    ft.restore();
+    logsFetchImpl = null;
+  }
+  await pullLogs();  // 超时后 in-flight 标志已释放
+});
+
+test('20. a stale hidden-page poll does not cancel the poll scheduled on becoming visible', async () => {
+  resetEnv();
+  let vis = 'hidden';
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => vis });
+  logsFetchImpl = () => new Promise(() => {});
+  const ft = fakeTimers();
+  try {
+    kickPoll(true);
+    const oldRound = ft.timers.find((t) => t.ms === 160).fn();  // 隐藏时发出的一轮，卡在日志请求上
+    await flush();
+    vis = 'visible';
+    kickPoll(true);  // visibilitychange → 新的调度
+    const fresh = ft.timers[ft.timers.length - 1];
+    assert.equal(fresh.ms, 160);
+    ft.fire(10000);
+    await oldRound;
+    assert.equal(ft.cleared.has(fresh.id), false, '旧一轮不能清掉切回可见后的新调度');
+    assert.equal(ft.timers.some((t) => t.ms === 15000 || t.ms === 60000), false, '旧一轮不应再自行调度');
+  } finally {
+    ft.restore();
+    logsFetchImpl = null;
+    delete document.visibilityState;
+  }
+});
+
+test('21. repeated 401/403 responses show an access error and never arm the auto-reload', async () => {
+  resetEnv();
+  const envBox = document.getElementById('envBox');
+  const prev = store.state;
+  let storageOk = true;
+  try { sessionStorage.removeItem('cmcc_fail_reloaded'); } catch (_) { storageOk = false; }
+  for (const status of [403, 403, 401, 403, 403, 403]) {
+    stateResponseOverride = { ok: false, status, json: async () => ({ err: 'forbidden' }) };
+    await pullState();
+  }
+  assert.ok(envBox.textContent.includes('拒绝访问'), '应走认证失败提示');
+  assert.equal(store.state, prev);
+  if (storageOk) assert.equal(sessionStorage.getItem('cmcc_fail_reloaded'), null, '认证失败不能触发自愈刷新');
+  stateResponseOverride = null;
+  await pullState();
+});
+
+test('22. with sessionStorage unavailable, 401/403 never reloads while real failures still self-heal', async () => {
+  resetEnv();
+  const realStorage = globalThis.sessionStorage;
+  const hadLocation = 'location' in globalThis;
+  const realLocation = globalThis.location;
+  let reloads = 0;
+  const boom = () => { throw new Error('storage disabled'); };
+  globalThis.sessionStorage = { getItem: boom, setItem: boom, removeItem: boom };
+  globalThis.location = { reload: () => { reloads++; }, hash: '' };
+  try {
+    for (const status of [403, 401, 403, 403, 403, 403, 403]) {
+      stateResponseOverride = { ok: false, status, json: async () => ({ err: 'forbidden' }) };
+      await pullState();
+    }
+    assert.equal(reloads, 0, '认证失败在存储不可用时也不能自动刷新');
+    // 对照：真正的服务异常仍走自愈分支（证明刷新探针确实生效）
+    for (let i = 0; i < 5; i++) {
+      stateResponseOverride = { ok: false, status: 500, json: async () => ({}) };
+      await pullState();
+    }
+    assert.ok(reloads >= 1, '非认证失败累计 5 次仍应触发自愈');
+    // 恢复成功后重新写入状态
+    stateResponseOverride = null;
+    const before = store.state;
+    await pullState();
+    assert.notEqual(store.state, before);
+    assert.equal(store.state.task.running, false);
+  } finally {
+    stateResponseOverride = null;
+    globalThis.sessionStorage = realStorage;
+    if (hadLocation) globalThis.location = realLocation; else delete globalThis.location;
+  }
+});
+
+test('23. a hanging state body without AbortController times out and polling continues', async () => {
+  resetEnv();
+  const realAbort = globalThis.AbortController;
+  delete globalThis.AbortController;
+  stateResponseOverride = { ok: true, status: 200, json: () => new Promise(() => {}) };  // 响应体永不读完
+  const ft = fakeTimers();
+  try {
+    kickPoll(true);
+    const running = ft.timers.find((t) => t.ms === 160).fn();
+    await flush();
+    ft.fire(10000);
+    await running;
+    assert.ok(ft.timers.some((t) => t.ms === 15000), '状态响应体挂起时也要安排下一轮');
+    assert.ok(document.getElementById('envBox').textContent.includes('请求超时'));
+  } finally {
+    ft.restore();
+    globalThis.AbortController = realAbort;
+    stateResponseOverride = null;
+  }
+  await pullState();  // in-flight 标志已释放
+  assert.equal(store.state.task.running, false);
 });
 
 test.after(() => {
