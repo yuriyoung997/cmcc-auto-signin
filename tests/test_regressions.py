@@ -37,6 +37,7 @@ import cmcc_fj
 import dashboard
 import har_import
 import run_all
+from cmcc_platform import paths
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -71,13 +72,15 @@ class TestProjectDataIsolation(unittest.TestCase):
         self.assertEqual(dashboard._data_dir(), Path(os.environ["CMCC_DASHBOARD_DATA"]))
         self.assertFalse(dashboard._data_dir().is_relative_to(ROOT))
 
-    def test_dashboard_stats_and_runs_follow_current_base_without_override(self):
+    def test_dashboard_stats_and_runs_follow_legacy_code_dir_without_override(self):
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(dashboard, "BASE", Path(tmp)), \
-                mock.patch.dict(os.environ, {"CMCC_DASHBOARD_DATA": ""}):
+                mock.patch.object(paths, "code_dir", return_value=Path(tmp)), \
+                mock.patch.dict(os.environ, {"CMCC_DASHBOARD_DATA": "", "CMCC_DATA_DIR": ""}):
+            data = Path(tmp) / "gui_data"
+            data.mkdir()
             dashboard.update_stats("test", sign_days=1)
             dashboard.append_run("签到", 1, True)
-            data = Path(tmp) / "gui_data"
             self.assertEqual(dashboard.load_stats(), common.load_json(data / "stats.json"))
             self.assertEqual(dashboard.load_stats()["test"]["sign_days"], 1)
             self.assertEqual(dashboard.load_runs(), common.load_json(data / "runs.json"))
@@ -346,7 +349,7 @@ class TestBatchRunPersistsSignState(unittest.TestCase):
                 return (conf.stem, True, 1.0, texts[conf])
 
             with mock.patch.object(run_all, "run_one", fake_run_one), \
-                 mock.patch.object(dashboard, "_data_dir", return_value=data), \
+                 mock.patch.dict(os.environ, {"CMCC_DASHBOARD_DATA": str(data)}), \
                  redirect_stdout(io.StringIO()):
                 run_all.run_platform("qwhd", [Path(tmp) / "configs" / "1234.json"], False, [])
                 run_all.run_platform("bass", [Path(tmp) / "configs_fj" / "fj1.json"], False, [])
@@ -370,11 +373,40 @@ class TestBatchRunPersistsSignState(unittest.TestCase):
                 return (conf.stem, True, 1.0, text)
 
             with mock.patch.object(run_all, "run_one", fake_run_one), \
-                 mock.patch.object(dashboard, "_data_dir", return_value=data), \
+                 mock.patch.dict(os.environ, {"CMCC_DASHBOARD_DATA": str(data)}), \
                  redirect_stdout(io.StringIO()):
                 run_all.run_platform("doumi", [conf], False, [])
 
             self.assertFalse((data / "stats.json").exists())
+
+    def test_sign_stats_writes_without_importing_dashboard_or_touching_console_log(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp) / "console"
+            data.mkdir()
+            console = data / "console.log"
+            previous_log = b'{"t":"past","line":"keep me"}\n'
+            console.write_bytes(previous_log)
+            env = dict(os.environ, CMCC_DATA_DIR=tmp, CMCC_DASHBOARD_DATA=str(data))
+            code = """
+import os
+import sys
+from pathlib import Path
+
+import run_all
+
+before = dict(os.environ)
+run_all._apply_sign_stats(
+    Path("sample.json"),
+    '@@RESULT {"plat":"qwhd","today_signed":true,"sign_days":2}',
+)
+assert "dashboard" not in sys.modules
+assert os.environ == before
+"""
+            subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env,
+                           check=True, timeout=30, capture_output=True)
+            self.assertEqual(console.read_bytes(), previous_log)
+            st = json.loads((data / "stats.json").read_text(encoding="utf-8"))
+            self.assertEqual(st["qwhdhub:sample"]["sign_days"], 2)
 
 
 # ======================================================================
@@ -991,7 +1023,7 @@ class TestStructuredResults(unittest.TestCase):
             text = ("当前累计签到 999 天，今日已签\n"
                     '@@RESULT {"plat":"qwhd","token":"ok","sign_days":12,'
                     '"today_signed":true,"flow_mb":100,"last_reward":"100MB"}')
-            with mock.patch.object(dashboard, "_data_dir", return_value=sf.parent):
+            with mock.patch.dict(os.environ, {"CMCC_DASHBOARD_DATA": str(sf.parent)}):
                 dashboard.parse_qwhd_output("k", text)
             st = json.loads(sf.read_text(encoding="utf-8"))["k"]
             self.assertEqual(st["sign_days"], 12)        # 不是日志里的 999
@@ -1005,7 +1037,7 @@ class TestStructuredResults(unittest.TestCase):
                     '"stage":"第2阶 250/5000","fb_exchange":"1.5GB",'
                     '"today_signed":true,"flow_mb":500,"tasks":3,"feeds":2,'
                     '"last_reward":"500MB月包券"}')
-            with mock.patch.object(dashboard, "_data_dir", return_value=sf.parent):
+            with mock.patch.dict(os.environ, {"CMCC_DASHBOARD_DATA": str(sf.parent)}):
                 dashboard.parse_bass_output("k", text)
             st = json.loads(sf.read_text(encoding="utf-8"))["k"]
             self.assertEqual(st["fodder"], 750)
@@ -1019,7 +1051,7 @@ class TestStructuredResults(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             sf = Path(tmp) / "stats.json"
             text = '@@RESULT {"plat":"bass","token":"ok","idle":true,"today_signed":true}'
-            with mock.patch.object(dashboard, "_data_dir", return_value=sf.parent):
+            with mock.patch.dict(os.environ, {"CMCC_DASHBOARD_DATA": str(sf.parent)}):
                 dashboard.parse_bass_output("k", text)
             st = json.loads(sf.read_text(encoding="utf-8"))["k"]
             self.assertNotIn("token_bass", st)
@@ -1027,7 +1059,7 @@ class TestStructuredResults(unittest.TestCase):
     def test_legacy_fallback_still_works(self):
         with tempfile.TemporaryDirectory() as tmp:
             sf = Path(tmp) / "stats.json"
-            with mock.patch.object(dashboard, "_data_dir", return_value=sf.parent):
+            with mock.patch.dict(os.environ, {"CMCC_DASHBOARD_DATA": str(sf.parent)}):
                 dashboard.parse_qwhd_output("k", "当前累计签到 7 天，今日已签\n活动会话建立成功")
             st = json.loads(sf.read_text(encoding="utf-8"))["k"]
             self.assertEqual(st["sign_days"], "7")
@@ -1100,7 +1132,7 @@ class TestEndToEndResult(unittest.TestCase):
                  mock.patch.object(cmcc_fj, "new_session", lambda c: object()), \
                  mock.patch.object(cmcc_fj, "pause", lambda *a, **k: None), \
                  mock.patch.object(cmcc_fj, "BASE", d), \
-                 mock.patch.object(dashboard, "_data_dir", return_value=sf.parent), \
+                 mock.patch.dict(os.environ, {"CMCC_DASHBOARD_DATA": str(sf.parent)}), \
                  mock.patch.object(sys, "argv", ["cmcc_fj.py", "--config", str(cfg), "--dry-run"]), \
                  redirect_stdout(buf):
                 rc = cmcc_fj.main()
@@ -4156,7 +4188,7 @@ class TestAuditFixesP0Remaining(unittest.TestCase):
                     return True
 
             with mock.patch.object(dashboard, "BASE", base), \
-                 mock.patch.object(dashboard, "_data_dir", return_value=sf.parent), \
+                 mock.patch.dict(os.environ, {"CMCC_DASHBOARD_DATA": str(sf.parent)}), \
                  mock.patch.object(dashboard, "RUNNER", FakeRunner()), \
                  mock.patch.object(dashboard, "preflight", return_value=(True, "ok")), \
                  mock.patch.object(dashboard, "_sched_state", return_value=[]):

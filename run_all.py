@@ -627,14 +627,13 @@ def _apply_sign_stats(conf: Path, text: str):
     plat = payload.get("plat")
     if plat not in ("qwhd", "bass"):
         return
-    # 延迟导入：单独跑 bat / 计划任务时不必把整个控制台模块拉起来
     try:
-        os.environ["CMCC_NO_RUNNER_PERSIST"] = "1"   # 别让 import 重写 GUI 正在用的 console.log
-        import dashboard
+        import stats_store
+
         if plat == "qwhd":
-            dashboard._apply_qwhd_result(stats_key("qwhdhub", conf.stem), payload)
+            stats_store._apply_qwhd_result(stats_key("qwhdhub", conf.stem), payload)
         else:
-            dashboard._apply_bass_result(stats_key("BASS", conf.stem), payload)
+            stats_store._apply_bass_result(stats_key("BASS", conf.stem), payload)
     except Exception as e:
         # 统计写不进去不能把这一轮签到拖垮，但也别静默——总览会一直停在旧状态
         print(f"  ! {conf.stem} 签到统计写入失败：{e}")

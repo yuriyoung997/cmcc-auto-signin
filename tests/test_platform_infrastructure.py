@@ -115,7 +115,7 @@ def test_data_and_script_paths_agree_from_other_working_directory(tmp_path):
     (data / 'configs' / 'sample.json').write_text('{}', encoding='utf-8')
     env = os.environ.copy()
     env['CMCC_DATA_DIR'] = str(data)
-    env['CMCC_NO_RUNNER_PERSIST'] = '1'
+    env['CMCC_DASHBOARD_DATA'] = str(data / 'gui_data')
     env['PYTHONPATH'] = str(root)
     code = ('import json, dashboard, run_all, common; '
             'print(json.dumps([str(dashboard.safe_conf_path("configs/sample.json")), '

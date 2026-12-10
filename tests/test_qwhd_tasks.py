@@ -1,5 +1,6 @@
 """全国签到侧的任务完成数：任务函数计数 → res["tasks"] → bump_daily 入账。"""
 
+import os
 import sys
 import tempfile
 import unittest
@@ -11,12 +12,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _guard  # noqa: F401,E402
 import cmcc_extra as X  # noqa: E402
 import dashboard  # noqa: E402
+import stats_store  # noqa: E402
 
 
 class ApplyQwhdTasksTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        p = mock.patch.object(dashboard, "_data_dir", return_value=Path(self.tmp.name))
+        p = mock.patch.dict(os.environ, {"CMCC_DASHBOARD_DATA": self.tmp.name})
         p.start()
         self.addCleanup(p.stop)
         self.addCleanup(self.tmp.cleanup)
@@ -35,7 +37,7 @@ class ApplyQwhdTasksTest(unittest.TestCase):
         self.assertEqual(dashboard._month_sums(a)["tasks_month"], 3)
 
     def test_flow_and_tasks_bump_once(self):
-        with mock.patch.object(dashboard, "bump_daily") as bd:
+        with mock.patch.object(stats_store, "bump_daily") as bd:
             dashboard._apply_qwhd_result("k1", {"today_signed": True, "flow_mb": 100,
                                                 "tasks": 2})
         bd.assert_called_once_with("k1", flow_mb=100.0, tasks=2)
@@ -47,7 +49,7 @@ class ApplyQwhdTasksTest(unittest.TestCase):
         self.assertEqual(a["tasks_done_total"], 2)
 
     def test_flow_not_counted_when_unsigned_and_no_bump_when_empty(self):
-        with mock.patch.object(dashboard, "bump_daily") as bd:
+        with mock.patch.object(stats_store, "bump_daily") as bd:
             dashboard._apply_qwhd_result("k1", {"today_signed": False, "flow_mb": 50})
             bd.assert_not_called()
             dashboard._apply_qwhd_result("k1", {"today_signed": False, "flow_mb": 50,

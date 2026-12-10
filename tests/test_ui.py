@@ -278,7 +278,7 @@ class TestMonthSums(unittest.TestCase):
 
     def test_history_keeps_full_month(self):
         """history 保留条数必须够覆盖一整月（31 天都活跃也不能丢月初）。"""
-        src = (ROOT / "dashboard.py").read_text(encoding="utf-8")
+        src = (ROOT / "stats_store.py").read_text(encoding="utf-8")
         self.assertIn("hist[-45:]", src)
 
 

@@ -13,7 +13,7 @@ datas = [
     (os.path.join(project_root, "config_fj.example.json"), "."),
 ]
 binaries = []
-hiddenimports = []
+hiddenimports = ["stats_store", "cmcc_platform.filelock"]
 
 # 消消乐用 AES 造请求头，不显式收进来，冻结后运行会报「缺少 pycryptodome」。
 tmp_ret = collect_all("Crypto")

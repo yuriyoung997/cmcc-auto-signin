@@ -4,10 +4,12 @@
 全部使用临时目录 + mock：不写项目数据、不发真实网络请求、不注册任何系统任务。
 覆盖 paths / process / scheduler / webauth / common.file_lock 的边界行为。
 """
+import ast
 import json
 import multiprocessing
 import os
 import plistlib
+import re
 import signal
 import subprocess
 import sys
@@ -98,6 +100,20 @@ def test_data_dir_override_expands_user(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("CMCC_DATA_DIR", "~/中国移动 数据")
     assert paths.data_dir() == (tmp_path / "中国移动 数据").resolve()
+
+
+def test_dashboard_paths_frozen_windows_and_overrides(monkeypatch, tmp_path):
+    exe = tmp_path / "portable" / "cmcc.exe"
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(exe))
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.delenv("CMCC_DATA_DIR", raising=False)
+    monkeypatch.delenv("CMCC_DASHBOARD_DATA", raising=False)
+    assert paths.dashboard_data_dir() == exe.parent / "gui_data"
+    monkeypatch.setenv("CMCC_DATA_DIR", str(tmp_path / "persistent"))
+    assert paths.dashboard_data_dir() == tmp_path / "persistent" / "gui_data"
+    monkeypatch.setenv("CMCC_DASHBOARD_DATA", str(tmp_path / "console"))
+    assert paths.dashboard_data_dir() == tmp_path / "console"
 
 
 # ---------------------------------------------------------------- process
@@ -506,6 +522,34 @@ def test_bind_policy_ipv6_and_localhost():
 
 
 # ---------------------------------------------------------------- file_lock
+
+def test_business_modules_leave_file_lock_primitives_to_platform():
+    root = Path(__file__).resolve().parents[1]
+    for path in (root / "common.py", root / "run_all.py", *root.glob("cmcc_*.py")):
+        assert not re.search(r"\b(?:msvcrt|fcntl)\b", path.read_text(encoding="utf-8")), path
+
+
+@pytest.mark.parametrize("spec_path", [
+    "签到领福利.spec",
+    "packaging/macos/签到领福利.spec",
+    "packaging/linux/cmcc-console.spec",
+])
+def test_refactored_modules_are_included_in_frozen_bundle(spec_path):
+    root = Path(__file__).resolve().parents[1]
+    spec = ast.parse((root / spec_path).read_text(encoding="utf-8"))
+    hidden_imports = next(
+        node.value for node in spec.body if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "hiddenimports" for target in node.targets)
+    )
+    assert {"cmcc_platform.filelock", "stats_store"} <= set(ast.literal_eval(hidden_imports))
+
+
+def test_windows_release_stages_refactored_disk_modules():
+    root = Path(__file__).resolve().parents[1]
+    workflow = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    assert '"stats_store.py"' in workflow
+    assert 'Get-ChildItem -Path "cmcc_platform" -Filter "*.py" -File' in workflow
+
 
 def _try_lock_with_timeout(path, timeout, queue):
     """子进程：尝试拿锁，把结果放回队列。"""

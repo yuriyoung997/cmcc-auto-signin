@@ -8,6 +8,7 @@
   - `scheduler.py`：`Scheduler` 接口（query/register/unregister/unregister_all），实现 Windows(schtasks/PowerShell，保持现有行为)、macOS(launchd)、Linux(systemd --user / cron 兜底)、Docker(内置循环)。
   - `process.py`：无窗口子进程、解释器定位、优雅退出。控制台用 `popen_task()` 启动任务，配对调用 `terminate(..., process_group=True)` 终止 Unix 进程组。Windows 仍用 `CREATE_NO_WINDOW` 与 `taskkill /T /F`。
   - `paths.py`：数据目录（Windows 保持 exe/源码目录，旧数据原地兼容；macOS ~/Library/Application Support；Linux XDG；环境变量 `CMCC_DATA_DIR` 覆盖）。
+  - `filelock.py`：Windows / Unix 跨进程文件锁，业务代码继续使用 `common.file_lock()`。
 - `cmcc_platform/__init__.py` 只放 docstring 与 `current()` 工厂，其余模块各由负责人独占。
 - 控制台默认只监听 127.0.0.1。非回环绑定必须启用 token 认证（`webauth.py`），无认证拒绝启动。
 - Windows 行为零回退；现有配置/凭证/统计数据格式不变。

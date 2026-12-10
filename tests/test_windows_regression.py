@@ -262,12 +262,14 @@ def test_dashboard_data_root_defaults_to_project_on_windows(monkeypatch):
 # ======================================================================
 
 def test_msvcrt_lock_path_still_used_on_windows(monkeypatch, tmp_path):
+    from cmcc_platform import filelock
+
     calls = []
     fake = types.SimpleNamespace(
         LK_NBLCK=1, LK_UNLCK=2,
         locking=lambda fd, mode, nbytes: calls.append(mode))
     monkeypatch.setitem(sys.modules, "msvcrt", fake)
-    monkeypatch.setattr(common, "os", types.SimpleNamespace(name="nt", SEEK_END=common.os.SEEK_END))
+    monkeypatch.setattr(filelock, "os", types.SimpleNamespace(name="nt", SEEK_END=filelock.os.SEEK_END))
 
     lock = tmp_path / "state.json"
     with common.file_lock(lock, timeout=1):
@@ -277,15 +279,17 @@ def test_msvcrt_lock_path_still_used_on_windows(monkeypatch, tmp_path):
 
 
 def test_lock_timeout_uses_monotonic(monkeypatch, tmp_path):
+    from cmcc_platform import filelock
+
     def locked(fd, mode, nbytes):
         raise OSError("locked")
 
     fake = types.SimpleNamespace(LK_NBLCK=1, LK_UNLCK=2, locking=locked)
     monkeypatch.setitem(sys.modules, "msvcrt", fake)
-    monkeypatch.setattr(common, "os", types.SimpleNamespace(name="nt", SEEK_END=common.os.SEEK_END))
+    monkeypatch.setattr(filelock, "os", types.SimpleNamespace(name="nt", SEEK_END=filelock.os.SEEK_END))
     ticks = iter([0.0, 99.0])
-    monkeypatch.setattr(common.time, "monotonic", lambda: next(ticks))
-    monkeypatch.setattr(common.time, "sleep",
+    monkeypatch.setattr(filelock.time, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(filelock.time, "sleep",
                         lambda s: pytest.fail("超时前不应 sleep"))
     with pytest.raises(TimeoutError):
         with common.file_lock(tmp_path / "x.json", timeout=1):
@@ -470,3 +474,14 @@ class DiskImportsPackageTests(unittest.TestCase):
         self.assertIsNotNone(sub)
         self.assertTrue(str(sub.origin).startswith(str(base)))
         self.assertIsNone(finder.find_spec("os.path"))
+
+    def test_finder_serves_filelock_and_stats_store_from_disk(self):
+        import disk_imports
+
+        base = Path(disk_imports.__file__).resolve().parent
+        finder = disk_imports._DiskProjectFinder(base)
+        package = finder.find_spec("cmcc_platform")
+        lock = finder.find_spec("cmcc_platform.filelock", package.submodule_search_locations)
+        self.assertEqual(Path(lock.origin), base / "cmcc_platform" / "filelock.py")
+        stats = finder.find_spec("stats_store")
+        self.assertEqual(Path(stats.origin), base / "stats_store.py")
