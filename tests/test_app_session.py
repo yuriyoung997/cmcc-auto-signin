@@ -3,14 +3,12 @@ from __future__ import annotations
 
 import json
 import sys
-from unittest import mock
 
 import pytest
 
 import cmcc_session
 import run_all
 from cmcc_session import (
-    DEVICE_FILE,
     REFRESH_PATH,
     aes_cbc_b64,
     build_refresh_body,

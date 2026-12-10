@@ -45,7 +45,7 @@ from common import (PLAT_STATS_FIELDS, VERSION, _swallow, account_configs, asser
                     stats_key, swallowed_diagnostics, update_json)
 import webauth
 from cmcc_platform.paths import dashboard_data_dir, dashboard_data_root
-from stats_store import (
+from stats_store import (  # noqa: F401 - 兼容出口：dashboard.update_stats 等旧调用继续可用
     STATS_LOCK, TODAY, _apply_bass_result, _apply_qwhd_result,
     _parse_bass_legacy, _parse_qwhd_legacy, bump_daily,
     parse_bass_output, parse_qwhd_output, parse_seckill_output, update_stats,
@@ -181,7 +181,7 @@ def resolve_server_config(args) -> ServerConfig:
         authorities = [x.strip() for x in raw.split(",") if x.strip()]
     return build_server_config(args.host, args.port, load_token(), authorities)
 
-from cmcc_platform.process import NO_WINDOW, popen_task, pythonw as platform_pythonw, terminate
+from cmcc_platform.process import NO_WINDOW, popen_task, pythonw as platform_pythonw, terminate  # noqa: F401 - popen_task/terminate 保留为兼容出口
 from cmcc_platform import current as current_scheduler
 from cmcc_platform.scheduler import WindowsScheduler, sched_start, valid_hhmm
 
