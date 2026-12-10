@@ -86,7 +86,7 @@ for name in ("requests", "Crypto"):
     except ImportError:
         missing.append(name)
 if missing:
-    sys.exit("缺少运行依赖 %s，请先 pip install -r requirements.txt" % ", ".join(missing))
+    sys.exit("缺少运行依赖 %s，请先 pip install -r requirements.txt -c constraints-release.txt" % ", ".join(missing))
 PY
 
 rm -rf "$ROOT/build/linux" "$ROOT/dist/linux"

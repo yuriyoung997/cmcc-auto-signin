@@ -354,5 +354,33 @@ class VersionScriptTest(unittest.TestCase):
         self.assertEqual(self.mod.collect_errors(ROOT, "v" + version), [])
 
 
+class TestReleaseConstraints(unittest.TestCase):
+    """发布产物的依赖安装必须走 constraints-release.txt，保证可复现。"""
+
+    INSTALL = re.compile(r"pip install[^\n]*-r requirements\.txt[^\n]*")
+    FILES = [
+        WORKFLOW,
+        ROOT / "Dockerfile",
+        ROOT / "packaging" / "macos" / "build_macos.sh",
+        ROOT / "packaging" / "linux" / "build.sh",
+    ]
+
+    def test_constraints_file_pins_exact_versions(self):
+        text = (ROOT / "constraints-release.txt").read_text(encoding="utf-8")
+        pins = [ln.strip() for ln in text.splitlines()
+                if ln.strip() and not ln.strip().startswith("#")]
+        self.assertTrue(pins)
+        for ln in pins:
+            self.assertRegex(ln, r"^[A-Za-z0-9_.-]+==[\w.]+$")
+
+    def test_every_release_install_uses_constraints(self):
+        found = 0
+        for path in self.FILES:
+            for cmd in self.INSTALL.findall(path.read_text(encoding="utf-8")):
+                found += 1
+                self.assertIn("-c constraints-release.txt", cmd, f"{path.name}: {cmd}")
+        self.assertGreaterEqual(found, 4)  # release.yml×2、Dockerfile、macOS
+
+
 if __name__ == "__main__":
     unittest.main()

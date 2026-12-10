@@ -53,7 +53,7 @@ fi
 
 echo "==> 安装构建依赖"
 "$PYTHON" -m pip install --upgrade pip
-"$PYTHON" -m pip install -r requirements.txt
+"$PYTHON" -m pip install -r requirements.txt -c constraints-release.txt
 "$PYTHON" -m pip install "pyinstaller>=6.0"
 "$PYTHON" -c "import webview, PyInstaller, objc; print('    pywebview/PyInstaller/pyobjc OK')"
 
