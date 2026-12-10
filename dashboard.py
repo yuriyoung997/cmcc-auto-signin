@@ -39,7 +39,7 @@ import urllib.request
 from urllib.parse import urlparse, parse_qs
 from typing import NamedTuple
 
-from common import (PLAT_STATS_FIELDS, VERSION, _swallow, account_configs, assert_safe_url, atomic_write_json,
+from common import (PLAT_STATS_FIELDS, RUN_SCRIPT_FLAG, VERSION, _swallow, account_configs, assert_safe_url, atomic_write_json,
                     child_cmd, known_dead, load_global_settings, load_policy, parse_result,
                     pushplus_token_ok, save_global_settings, save_policy,
                     seed_platform_stats, stats_key, swallowed_diagnostics, update_json)
@@ -179,7 +179,7 @@ def resolve_server_config(args) -> ServerConfig:
         authorities = [x.strip() for x in raw.split(",") if x.strip()]
     return build_server_config(args.host, args.port, load_token(), authorities)
 
-from cmcc_platform.process import NO_WINDOW, pythonw as platform_pythonw, terminate
+from cmcc_platform.process import NO_WINDOW, popen_task, pythonw as platform_pythonw, terminate
 from cmcc_platform import current as current_scheduler
 from cmcc_platform.scheduler import WindowsScheduler, sched_start, valid_hhmm
 
@@ -573,17 +573,31 @@ def _parse_bass_legacy(key: str, text: str):
 
 class TaskRunner:
     LOG_KEEP = 4000
+    # 只兜「进程卡死」：给足余量，批量多账号、大间隔消消乐都远低于此。0 = 不限时。
+    DEFAULT_STEP_TIMEOUT = 6 * 3600
 
     def __init__(self, persist_path=None):
         self.logs = deque(maxlen=self.LOG_KEEP)
         self.seq = 0
         self._log_lock = threading.Lock()
+        self._state_lock = threading.Lock()   # 只护状态字段，绝不在锁内等进程
+        self._reap_lock = threading.Lock()    # 终止期间不许读线程回收子进程（防 PID 复用）
+        self._step_token = None               # 当前步骤身份；输出读完即清空
         self.running = False
         self.label = ""
         self.proc = None
         self._parser = None   # (fn, key) 完成后解析输出
         self._buf = []
         self._cancel = threading.Event()
+        try:
+            timeout = float(os.environ.get("CMCC_TASK_STEP_TIMEOUT_SECONDS", self.DEFAULT_STEP_TIMEOUT))
+        except ValueError:
+            timeout = self.DEFAULT_STEP_TIMEOUT
+        if timeout <= 0:
+            timeout = None
+        elif timeout > threading.TIMEOUT_MAX:
+            timeout = self.DEFAULT_STEP_TIMEOUT
+        self._step_timeout_seconds = timeout
         # 日志落盘：控制台重启后「日志」页还能看到上次跑的输出，
         # 不然今天跑了十几次，打开日志页却是一整块空白。
         self._persist = Path(persist_path) if persist_path else None
@@ -645,33 +659,82 @@ class TaskRunner:
         steps = [(cmd, parser), ...]，parser 为 (fn, key) 或 None。
         「刷新全部账号状态」就是逐号 dry-run，不必再另起一套线程去掏内部字段。
         """
-        if self.running:
-            return False
-        self._cancel.clear()
-        self.running = True
-        self.label = label
-        self.push(f"▶ {label}")
-        threading.Thread(target=self._run_steps, args=(steps, shell), daemon=True).start()
+        with self._state_lock:
+            if self.running:
+                return False
+            self._cancel.clear()
+            self.running = True
+            self.label = label
+            try:
+                self.push(f"▶ {label}")
+                threading.Thread(target=self._run_steps, args=(steps, shell), daemon=True).start()
+            except Exception:
+                self.label = ""
+                self.running = False
+                raise
         return True
+
+    def _step_timeout(self, cmd):
+        # 源码和冻结版分别用 python script.py、exe --run-script script.py。
+        if isinstance(cmd, (list, tuple)) and "--dry-run" not in cmd:
+            script_index = 2 if len(cmd) > 1 and cmd[1] == RUN_SCRIPT_FLAG else 1
+            if len(cmd) > script_index:
+                script = Path(cmd[script_index]).name
+                if script == "cmcc_seckill.py" and "--once" not in cmd:
+                    return None
+                if script == "run_all.py" and ("--seckill" in cmd or "--seckill-only" in cmd):
+                    return None
+        return self._step_timeout_seconds
+
+    def _timeout_step(self, token, timeout):
+        with self._state_lock:
+            # 步骤输出读完时 token 已清空：刚好结束的步骤不会被误判超时。
+            if self._step_token is not token or self._cancel.is_set():
+                return
+            self._cancel.set()
+            proc = self.proc
+            self.push(f"[超时] 当前步骤已运行 {timeout:g} 秒，正在停止任务")
+        self._kill_step(proc)
 
     def _run_one(self, cmd, shell) -> int:
         """跑一条命令并把输出推进日志；返回退出码。"""
         self.push("$ " + (" ".join(map(str, cmd)) if isinstance(cmd, list) else str(cmd)))
+        proc = timer = None
         try:
-            self.proc = subprocess.Popen(cmd, cwd=str(_data_root()), shell=shell,
-                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                         creationflags=NO_WINDOW)
-            for raw in iter(self.proc.stdout.readline, b""):
-                line = raw.decode("utf-8", errors="replace")
-                self._buf.append(line)
-                self.push(line)
-            self.proc.wait()
-            return self.proc.returncode
+            timeout = self._step_timeout(cmd)
+            proc = popen_task(cmd, cwd=str(_data_root()), shell=shell,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, windows=IS_WIN)
+            with contextlib.closing(proc.stdout):
+                token = object()
+                with self._state_lock:
+                    self.proc = proc
+                    self._step_token = token
+                    stop_now = self._cancel.is_set()
+                    if not stop_now and timeout is not None:
+                        timer = threading.Timer(timeout, self._timeout_step, args=(token, timeout))
+                        timer.daemon = True
+                        timer.start()
+                if stop_now:            # Popen 返回前就点了停止
+                    self._kill_step(proc)
+                for raw in iter(proc.stdout.readline, b""):
+                    line = raw.decode("utf-8", errors="replace")
+                    self._buf.append(line)
+                    self.push(line)
+                with self._state_lock:
+                    self._step_token = None     # 输出已读完：此后的超时回调一律作废
+                with self._reap_lock:           # 终止进行中时等它结束再回收
+                    return proc.wait()
         except Exception as e:
             self.push(f"[异常] {e}")
+            if proc is not None and not self._cancel.is_set():
+                self._kill_step(proc)
             return -1
         finally:
-            self.proc = None
+            with self._state_lock:
+                if timer is not None:
+                    timer.cancel()
+                self._step_token = None
+                self.proc = None
 
     def _run_steps(self, steps, shell):
         rc = -1
@@ -689,7 +752,7 @@ class TaskRunner:
                 self._buf = []
                 rc = self._run_one(cmd, shell)
                 ran += 1
-                if rc == 0:
+                if rc == 0 and not self._cancel.is_set():
                     succeeded += 1
                 text = "".join(self._buf)
                 if parser and text and not self._cancel.is_set():
@@ -702,31 +765,53 @@ class TaskRunner:
                     self.push("■ 已停止")
                     break
         finally:
-            try:
-                append_run(label, time.time() - t0, rc == 0 and succeeded == ran,
-                           (succeeded, ran) if ran > 1 else None)
-            except Exception as e:
-                _swallow("run.append", e)
-            self.running = False
-            self.push(f"■ 完成（退出码 {rc}，耗时 {time.time()-t0:.1f}s）\n")
-            self.label = ""
+            with self._state_lock:
+                if self._cancel.is_set() and rc == 0:
+                    rc = -1
+                try:
+                    append_run(label, time.time() - t0, rc == 0 and succeeded == ran,
+                               (succeeded, ran) if ran > 1 else None)
+                except Exception as e:
+                    _swallow("run.append", e)
+                try:
+                    self.push(f"■ 完成（退出码 {rc}，耗时 {time.time()-t0:.1f}s）\n")
+                finally:
+                    self.label = ""
+                    self.running = False
 
-    def kill(self) -> bool:
-        """请求停止：置取消标志 + 杀整棵进程树。
-
-        只 kill 直接子进程是不够的：一键签到跑的是 run_all.py，它自己又用
-        subprocess.run 起了 cmcc_*.py —— 父进程被杀后孙子进程照样把请求发完。
-        Windows 用 taskkill /T 连子孙一起结束；其它平台退回 kill 本身。
-        """
-        self._cancel.set()
-        proc = self.proc
-        if proc is None:
-            return False
+    @staticmethod
+    def _terminate(proc):
         try:
-            terminate(proc, windows=IS_WIN)
+            terminate(proc, windows=IS_WIN, process_group=True)
         except Exception as e:
             _swallow("proc.kill", e)
-        return True
+
+    def _kill_step(self, proc):
+        """在状态锁之外终止子进程（可能耗时数秒）。
+
+        持 _reap_lock：读线程此时无法 wait() 回收，PID 不会被系统复用；
+        已回收（returncode 为整数）的进程不再发信号。
+        """
+        if proc is None:
+            return
+        with self._reap_lock:
+            if isinstance(getattr(proc, "returncode", None), int):
+                return
+            self._terminate(proc)
+
+    def request_stop(self):
+        """请求停止并返回任务名称，空闲时返回 None。"""
+        with self._state_lock:
+            if not self.running and self.proc is None:
+                return None
+            self._cancel.set()
+            proc, label = self.proc, self.label
+        self._kill_step(proc)
+        return label
+
+    def kill(self) -> bool:
+        """返回是否已受理停止，包括子进程尚未登记的任务。"""
+        return self.request_stop() is not None
 
 
 _data_dir().mkdir(parents=True, exist_ok=True)
@@ -1702,10 +1787,9 @@ def _act_sched_unreg(body, accts):
 
 
 def _act_stop(body, accts):
-    if not RUNNER.running:
+    label = RUNNER.request_stop()
+    if label is None:
         return {"ok": True, "msg": "当前没有正在运行的任务"}
-    label = RUNNER.label
-    RUNNER.kill()
     return {"ok": True, "msg": f"已请求停止「{label}」"}
 
 

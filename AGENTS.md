@@ -6,11 +6,12 @@
 ## 架构契约
 - 业务逻辑（cmcc_*.py、run_all.py、common.py）不得直接出现 OS 专属调用（powershell/schtasks/msvcrt/creationflags/pythonw/.exe）；一律走 `cmcc_platform/` 适配层：
   - `scheduler.py`：`Scheduler` 接口（query/register/unregister/unregister_all），实现 Windows(schtasks/PowerShell，保持现有行为)、macOS(launchd)、Linux(systemd --user / cron 兜底)、Docker(内置循环)。
-  - `process.py`：无窗口子进程、解释器定位、优雅退出。
+  - `process.py`：无窗口子进程、解释器定位、优雅退出。控制台用 `popen_task()` 启动任务，配对调用 `terminate(..., process_group=True)` 终止 Unix 进程组。Windows 仍用 `CREATE_NO_WINDOW` 与 `taskkill /T /F`。
   - `paths.py`：数据目录（Windows 保持 exe/源码目录，旧数据原地兼容；macOS ~/Library/Application Support；Linux XDG；环境变量 `CMCC_DATA_DIR` 覆盖）。
 - `cmcc_platform/__init__.py` 只放 docstring 与 `current()` 工厂，其余模块各由负责人独占。
 - 控制台默认只监听 127.0.0.1。非回环绑定必须启用 token 认证（`webauth.py`），无认证拒绝启动。
 - Windows 行为零回退；现有配置/凭证/统计数据格式不变。
+- 手动任务的每个步骤默认限时 21600 秒（6 小时，设 0 不限时），可在控制台启动前用 `CMCC_TASK_STEP_TIMEOUT_SECONDS` 设置。等待开抢的秒杀命令保留脚本原有等待。`TaskRunner.request_stop()` 返回受理的任务名称，空闲时返回 `None`。`kill()` 返回是否受理，也接受子进程尚未登记时的停止请求。
 
 ## 工作规则
 1. 每个 Agent 独立 worktree + 分支，只改任务书列出的文件范围，不扩大范围。

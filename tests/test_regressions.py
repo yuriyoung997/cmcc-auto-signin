@@ -22,6 +22,7 @@ import threading
 import time
 import types
 import unittest
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from contextlib import contextmanager, redirect_stdout
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -2530,6 +2531,187 @@ class TestUsabilityFixes(unittest.TestCase):
         self.assertEqual(seen["cmd"][:3], ["taskkill", "/PID", "999"])
         self.assertIn("/T", seen["cmd"])
         self.assertTrue(r._cancel.is_set())
+
+    def test_only_one_concurrent_start_is_accepted(self):
+        runner = dashboard.TaskRunner()
+        first_at_reservation = threading.Event()
+        release_first = threading.Event()
+        second_attempting = threading.Event()
+        worker_started = threading.Event()
+
+        def pause_first_start():
+            if not first_at_reservation.is_set():
+                first_at_reservation.set()
+                self.assertTrue(release_first.wait(5))
+
+        def start_second():
+            second_attempting.set()
+            return runner.start_sequence("second", [])
+
+        with mock.patch.object(runner._cancel, "clear", side_effect=pause_first_start), \
+                mock.patch.object(runner, "_run_steps", side_effect=lambda *_: worker_started.set()) as worker, \
+                ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(runner.start_sequence, "first", [])
+            try:
+                self.assertTrue(first_at_reservation.wait(5))
+                second = pool.submit(start_second)
+                self.assertTrue(second_attempting.wait(5))
+                with self.assertRaises(FutureTimeout):
+                    second.result(timeout=0.1)
+            finally:
+                release_first.set()
+            self.assertTrue(first.result(timeout=5))
+            self.assertFalse(second.result(timeout=5))
+            self.assertTrue(worker_started.wait(5))
+            worker.assert_called_once()
+
+    def test_stop_during_popen_terminates_before_reading_stdout(self):
+        runner = dashboard.TaskRunner()
+        spawning = threading.Event()
+        allow_registration = threading.Event()
+        terminated = threading.Event()
+        finished = threading.Event()
+        proc = mock.Mock()
+        parser = mock.Mock()
+
+        def spawn(*args, **kwargs):
+            spawning.set()
+            if not allow_registration.wait(5):
+                raise TimeoutError("test did not release Popen")
+            return proc
+
+        def read_stdout():
+            self.assertTrue(terminated.is_set())
+            return next(output)
+
+        output = iter([b"partial\n", b""])
+        proc.stdout.readline.side_effect = read_stdout
+        proc.wait.return_value = 0
+        with mock.patch.object(dashboard, "popen_task", side_effect=spawn) as popen, \
+                mock.patch.object(dashboard, "terminate", side_effect=lambda *a, **kw: terminated.set()) as stop, \
+                mock.patch.object(dashboard, "append_run", side_effect=lambda *a: finished.set()) as append, \
+                mock.patch.object(dashboard, "RUNNER", runner):
+            self.assertTrue(runner.start_sequence("blocked", [(["first"], (parser, "key")), (["next"], None)]))
+            try:
+                self.assertTrue(spawning.wait(5))
+                self.assertEqual(dashboard._act_stop({}, []), {"ok": True, "msg": "已请求停止「blocked」"})
+                stop.assert_not_called()
+            finally:
+                allow_registration.set()
+            self.assertTrue(finished.wait(5))
+            self.assertTrue(terminated.is_set())
+            stop.assert_called_once_with(proc, windows=dashboard.IS_WIN, process_group=True)
+            popen.assert_called_once()
+            parser.assert_not_called()
+            self.assertFalse(append.call_args.args[2])
+            self.assertNotIn("[异常]", "\n".join(row["line"] for row in runner.logs_since(0)))
+
+    def test_step_timeout_stops_silent_process_and_skips_next_step(self):
+        with mock.patch.dict(os.environ, {"CMCC_TASK_STEP_TIMEOUT_SECONDS": "0.05"}):
+            runner = dashboard.TaskRunner()
+        terminated = threading.Event()
+        finished = threading.Event()
+        proc = mock.Mock()
+
+        def read_stdout():
+            if not terminated.wait(5):
+                raise TimeoutError("step did not stop while stdout was idle")
+            return b""
+
+        proc.stdout.readline.side_effect = read_stdout
+        proc.wait.return_value = 0
+        with mock.patch.object(dashboard, "popen_task", return_value=proc) as popen, \
+                mock.patch.object(dashboard, "terminate", side_effect=lambda *a, **kw: terminated.set()) as stop, \
+                mock.patch.object(dashboard, "append_run", side_effect=lambda *a: finished.set()) as append:
+            self.assertTrue(runner.start_sequence("timeout", [(["first"], None), (["next"], None)]))
+            self.assertTrue(finished.wait(6))
+            stop.assert_called_once_with(proc, windows=dashboard.IS_WIN, process_group=True)
+            popen.assert_called_once()
+            self.assertIn("[超时] 当前步骤已运行 0.05 秒", "\n".join(row["line"] for row in runner.logs_since(0)))
+            self.assertFalse(append.call_args.args[2])
+
+    def test_timer_from_previous_step_cannot_stop_next_step(self):
+        runner = dashboard.TaskRunner()
+        first = mock.Mock()
+        second = mock.Mock()
+        first.stdout.readline.return_value = b""
+        first.wait.return_value = second.wait.return_value = 0
+
+        def read_second_step():
+            _, callback = timer.call_args_list[0].args
+            callback(*timer.call_args_list[0].kwargs["args"])
+            return b""
+
+        second.stdout.readline.side_effect = read_second_step
+        with mock.patch.object(dashboard, "popen_task", side_effect=[first, second]), \
+                mock.patch.object(dashboard.threading, "Timer") as timer, \
+                mock.patch.object(dashboard, "terminate") as stop, \
+                mock.patch.object(dashboard, "append_run") as append:
+            runner._run_steps([(["first"], None), (["second"], None)], shell=False)
+        self.assertEqual(timer.call_count, 2)
+        self.assertEqual(timer.return_value.cancel.call_count, 2)
+        stop.assert_not_called()
+        self.assertTrue(append.call_args.args[2])
+
+    def test_timeout_after_output_finished_does_not_fail_step(self):
+        """输出已读完、正在回收时定时器才抢到锁：不得把成功步骤记成超时失败。"""
+        runner = dashboard.TaskRunner()
+        proc = mock.Mock(returncode=None)
+        proc.stdout.readline.return_value = b""
+
+        def late_timer_then_exit():
+            _, callback = timer.call_args.args
+            callback(*timer.call_args.kwargs["args"])
+            return 0
+
+        proc.wait.side_effect = late_timer_then_exit
+        with mock.patch.object(dashboard, "popen_task", return_value=proc),                 mock.patch.object(dashboard.threading, "Timer") as timer,                 mock.patch.object(dashboard, "terminate") as stop,                 mock.patch.object(dashboard, "append_run") as append:
+            runner._run_steps([(["only"], None)], shell=False)
+        stop.assert_not_called()
+        self.assertFalse(runner._cancel.is_set())
+        self.assertTrue(append.call_args.args[2])
+
+    def test_stop_terminates_outside_state_lock(self):
+        """终止可能耗时数秒，期间状态锁必须可用（否则任务槽被卡死）。"""
+        runner = dashboard.TaskRunner()
+        runner.running = True
+        runner.label = "x"
+        runner.proc = mock.Mock(returncode=None)
+        lock_free = []
+
+        def fake_terminate(*a, **kw):
+            got = runner._state_lock.acquire(blocking=False)
+            lock_free.append(got)
+            if got:
+                runner._state_lock.release()
+
+        with mock.patch.object(dashboard, "terminate", side_effect=fake_terminate):
+            self.assertEqual(runner.request_stop(), "x")
+        self.assertEqual(lock_free, [True])
+
+    def test_stop_skips_already_reaped_process(self):
+        runner = dashboard.TaskRunner()
+        runner.running = True
+        runner.proc = mock.Mock(returncode=0)        # 已回收：PID 可能已被复用
+        with mock.patch.object(dashboard, "terminate") as stop:
+            runner.request_stop()
+        stop.assert_not_called()
+
+    def test_step_timeout_zero_disables_limit(self):
+        with mock.patch.dict(os.environ, {"CMCC_TASK_STEP_TIMEOUT_SECONDS": "0"}):
+            runner = dashboard.TaskRunner()
+        self.assertIsNone(runner._step_timeout(["python", "cmcc_sign.py"]))
+        self.assertEqual(dashboard.TaskRunner.DEFAULT_STEP_TIMEOUT, 6 * 3600)
+
+    def test_step_timeout_keeps_scheduled_seckill_waits(self):
+        with mock.patch.dict(os.environ, {"CMCC_TASK_STEP_TIMEOUT_SECONDS": "123"}):
+            runner = dashboard.TaskRunner()
+        for frozen in (False, True):
+            with self.subTest(frozen=frozen), mock.patch.object(sys, "frozen", frozen, create=True):
+                self.assertIsNone(runner._step_timeout(dashboard.py("cmcc_seckill.py", "--at", "11:59:50")))
+                self.assertIsNone(runner._step_timeout(dashboard.py("run_all.py", "--seckill")))
+                self.assertEqual(runner._step_timeout(dashboard.py("cmcc_seckill.py", "--once")), 123)
+                self.assertEqual(runner._step_timeout(dashboard.py("run_all.py", "--seckill", "--dry-run")), 123)
 
     def test_console_log_survives_restart(self):
         """跑了十几次后重开控制台，「日志」页不该是一块空白。"""

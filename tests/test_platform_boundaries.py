@@ -8,6 +8,7 @@ import json
 import multiprocessing
 import os
 import plistlib
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -18,7 +19,7 @@ import pytest
 import common
 import webauth
 from cmcc_platform import current, paths
-from cmcc_platform.process import pythonw, terminate
+from cmcc_platform.process import NO_WINDOW, popen_task, pythonw, terminate
 from cmcc_platform.scheduler import (
     LaunchdScheduler,
     SystemdScheduler,
@@ -163,6 +164,64 @@ def test_terminate_unix_kills_after_timeout():
     proc.terminate.assert_called_once()
     proc.kill.assert_called_once()
     assert proc.wait.call_count == 2
+
+
+def test_popen_task_preserves_windows_flags_and_creates_unix_session():
+    with mock.patch("cmcc_platform.process.subprocess.Popen") as popen:
+        assert popen_task(["task"], windows=True, stdout=subprocess.PIPE) is popen.return_value
+        popen.assert_called_once_with(["task"], creationflags=NO_WINDOW, stdout=subprocess.PIPE)
+        popen.reset_mock()
+        assert popen_task(["task"], windows=False, stdout=subprocess.PIPE) is popen.return_value
+        popen.assert_called_once_with(["task"], start_new_session=True, stdout=subprocess.PIPE)
+
+
+def test_terminate_unix_group_escalates_even_when_leader_exits():
+    proc = mock.Mock(pid=4242)
+    proc.poll.return_value = 0
+    with mock.patch("cmcc_platform.process.os.killpg", create=True) as killpg, \
+            mock.patch.object(signal, "SIGKILL", 9, create=True), \
+            mock.patch("cmcc_platform.process.time.monotonic", side_effect=[10, 10.5, 11]), \
+            mock.patch("cmcc_platform.process.time.sleep") as sleep:
+        terminate(proc, timeout=1, windows=False, process_group=True)
+    assert killpg.call_args_list == [mock.call(4242, signal.SIGTERM), mock.call(4242, 0),
+                                     mock.call(4242, 0), mock.call(4242, 9)]
+    sleep.assert_called_once_with(0.1)
+    proc.wait.assert_called_once_with(timeout=1)
+    proc.kill.assert_not_called()
+
+
+def test_terminate_unix_group_stops_when_group_is_gone():
+    proc = mock.Mock(pid=4242)
+    with mock.patch("cmcc_platform.process.os.killpg", side_effect=[None, ProcessLookupError],
+                    create=True) as killpg:
+        terminate(proc, windows=False, process_group=True)
+    assert killpg.call_args_list == [mock.call(4242, signal.SIGTERM), mock.call(4242, 0)]
+    proc.wait.assert_called_once_with(timeout=5)
+
+
+def test_terminate_unix_group_wait_is_bounded():
+    proc = mock.Mock(pid=4242)
+    proc.wait.side_effect = subprocess.TimeoutExpired("child", 5)
+    with mock.patch("cmcc_platform.process.os.killpg", side_effect=[None, ProcessLookupError],
+                    create=True):
+        terminate(proc, windows=False, process_group=True)   # 不抛、不挂
+    proc.wait.assert_called_once_with(timeout=5)
+
+
+def test_terminate_windows_kills_child_when_taskkill_fails():
+    proc = mock.Mock(pid=4242)
+    proc.poll.return_value = None
+    with mock.patch("cmcc_platform.process.subprocess.run",
+                    return_value=mock.Mock(returncode=128)):
+        terminate(proc, windows=True)
+    proc.kill.assert_called_once()
+
+    proc = mock.Mock(pid=4242)
+    proc.poll.return_value = 1               # 已经退出：不再 kill
+    with mock.patch("cmcc_platform.process.subprocess.run",
+                    return_value=mock.Mock(returncode=128)):
+        terminate(proc, windows=True)
+    proc.kill.assert_not_called()
 
 
 # ---------------------------------------------------------------- scheduler

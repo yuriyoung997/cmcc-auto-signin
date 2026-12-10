@@ -71,8 +71,9 @@ cmcc_platform/
 - `pythonw()`：非 frozen 时取同目录 `pythonw.exe`；frozen 时避免返回自身，
   在 `PATH` 里找解释器。**打包版任务应优先用 `--run-script` 走自带运行时**
   （`task_arguments()` 已处理），不要依赖用户另装 Python。
-- `terminate(proc, timeout=5, windows=None)`：Windows 走 `taskkill /T /F`；
-  Unix 先 `terminate()`，超时再 `kill()`，只处理直接子进程。
+- `popen_task(cmd, *, windows=None, **kwargs)` 在 Windows 使用 `CREATE_NO_WINDOW`，在 Unix 创建独立会话。
+- `terminate(proc, timeout=5, windows=None, *, process_group=False)` 在 Windows 使用 `taskkill /T /F`。Unix 默认处理直接子进程。控制台对 `popen_task()` 启动的任务传入 `process_group=True`，先向进程组发送 `SIGTERM`，宽限期后向残留进程发送 `SIGKILL`。Unix 分支已用 mock 验证，Linux 和 macOS 未真机验证。
+- 控制台手动任务每步默认限时 21600 秒（6 小时，仅兜进程卡死）。启动控制台前设置 `CMCC_TASK_STEP_TIMEOUT_SECONDS` 可覆盖此值，设为 0 不限时。终止在状态锁之外执行，Unix 进程组终止、Windows taskkill 失败后的兜底 kill 均「未真机验证」。等待开抢的单号秒杀和批量秒杀保留脚本原有等待时间。超时会写入运行日志并停止任务序列。
 
 ### 1.3 `paths.py`
 
