@@ -4,12 +4,9 @@
 
 ## 未发布
 
-## v1.6.4 (2026-12-10)
-
-- 新增控制台计划任务「会话续期」（`MobileAppKeepalive`，每 15 分钟）：`run_all.py --app-keepalive` 通过 `run_app_keepalive.bat` 滑动续期 App 原生会话，Windows / macOS / Linux / Docker 的调度都支持（macOS/Linux/Docker 未真机验证）。「一键配置全部」会一并注册；没有可续期的账号或 Python < 3.12 时静默退出（退出码 0），不推送失败通知。曾手动注册 `CMCC-AppKeepalive` 的用户请先删除旧任务，避免重复执行。
-
 ## v1.6.3 (2026-12-10)
 
+- 新增控制台计划任务「会话续期」（`MobileAppKeepalive`，每 15 分钟）：`run_all.py --app-keepalive` 通过 `run_app_keepalive.bat` 滑动续期 App 原生会话，Windows / macOS / Linux / Docker 的调度都支持（macOS/Linux/Docker 未真机验证）。「一键配置全部」会一并注册；没有可续期的账号或 Python < 3.12 时静默退出（退出码 0），不推送失败通知。曾手动注册 `CMCC-AppKeepalive` 的用户请先删除旧任务，避免重复执行。
 - 控制台任务启停更可靠：启动、登记子进程、点「停止」之间不再有竞态；Linux / macOS 停止时连带结束整个进程组（未真机验证）；单个步骤卡死兜底限时 6 小时，可用 `CMCC_TASK_STEP_TIMEOUT_SECONDS` 调整（0 = 不限时），等待开抢的秒杀命令不受限。
 - Docker 内置调度：单个任务启动失败不再拖垮整轮，同一任务不重复启动，记录每次运行的退出码。
 - 接口错误分类：超时、连接失败、响应不是对象、内部错误分别提示；非网络异常不再当成网络错误重试。策略与设置改为加锁合并写，多进程同时保存不再互相覆盖。
@@ -17,7 +14,7 @@
 - 依赖：发布构建用 `constraints-release.txt` 锁定版本；开发依赖集中到 `requirements-dev.txt`。
 - 内部重构（行为不变）：跨进程文件锁迁入 `cmcc_platform/filelock.py`；统计写入独立为 `stats_store.py`，`run_all` 不再加载整个控制台；任务运行器独立为 `task_runner.py`。
 - 文档：会话保活的计划任务示例改为每 15 分钟。
-- 会话续期结论第三次修正（23:30）：`refreshSession` **是滑动续期、确实能延命**，空闲窗口 **<30 分钟**。22:09 的票每 2 分钟续一次，连续 76 分钟 39 次全 SUCCESS；而 21:24 成功后停 30 分钟即失效——差别只在间隔。因此定时任务要 **≤15 分钟**，30 分钟会踩线。此前「可原地延长」「只校验不延长/60 分钟硬过期」两版结论都作废。
+- 会话续期窗口实测：`refreshSession` 是滑动续期、确实能延命，空闲窗口 **<30 分钟**。每 2 分钟续一次可连续 76 分钟 39 次全部成功；续期成功后停 30 分钟即失效，差别只在间隔。因此定时任务间隔要 **≤15 分钟**，30 分钟会踩线。
 - 周三充值日正式转正：2026-12-09 用有效票据实测签到通过（`querySignActInfo` 读到「今日未签」→ 上报打卡 → 回读「今日已签，连签 1 天」），从 `features.WIP_FEATURES` 移除，不再需要 `CMCC_ENABLE_WIP=wed`。它仍没有独立平台入口，随晨间一站式任务以 `--wed` 带跑。
 - 降噪：`cmcc_sign.exchange_session` 里「缓存 jwt 续期失败，回落 appTokenLogin」由 INFO 降为 DEBUG。缓存票过期是常态，此前每天都会打一行误导性的“失败”。
 - 漳州翻卡保持「开发中」：接口实测已通（`CAN_PLAY` → 抽 2 次中 5GB），但活动限漳州移动且依赖 qwhdhub 会话寿命，按用户要求暂不放出。
