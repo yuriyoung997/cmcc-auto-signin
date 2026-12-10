@@ -24,6 +24,13 @@ from .scheduler import task_arguments
 # Mirrors dashboard.SCHED_PLAN; tests assert the two stay in sync.
 DEFAULT_PLAN = {"morning": "11:40", "daily": "06:00", "mail": "00:00"}
 INTERVALS = {"hourly": 60, "90m": 90, "10m": 10, "2m": 2}
+# 启动失败后的重试间隔：不在每个 tick 里狂刷，也不至于把每日任务整天错过。
+LAUNCH_RETRY = timedelta(minutes=5)
+
+
+def _log(message):
+    """运行日志走 stderr，由 ``docker logs`` 收集（模块既有的输出方式）。"""
+    print(f"[docker_runner] {message}", file=sys.stderr, flush=True)
 
 
 def _minutes(value):
@@ -56,7 +63,12 @@ def build_arguments(kind, python, base, log_dir):
 
 
 class DockerRunner:
-    """Track the next due time per task kind and invoke ``launch`` when due."""
+    """Track the next due time per task kind and invoke ``launch`` when due.
+
+    ``children`` holds ``(kind, proc)`` for every spawned-but-not-yet-reaped
+    process; ``status`` records the last launch/exit per kind so callers can
+    tell whether the previous run succeeded.
+    """
 
     def __init__(self, definitions, plan=None, launch=None, *,
                  now=datetime.now, python=None, base=None, log_dir=None):
@@ -70,6 +82,9 @@ class DockerRunner:
         self.base = Path(base) if base else code_dir()
         self.log_dir = Path(log_dir) if log_dir else data_dir() / "logs"
         self.children = []
+        self.status = {kind: {"started": None, "finished": None,
+                              "exit_code": None, "error": None, "runs": 0}
+                       for kind in definitions}
         # 启动瞬间正好落在计划时刻时也应立即执行一次，所以回退 1 微秒取「今天这一档」。
         start = self.now() - timedelta(microseconds=1)
         self._next = {kind: next_run(definition[2], self.plan[kind], start)
@@ -85,14 +100,31 @@ class DockerRunner:
 
     def tick(self, now=None):
         now = now or self.now()
+        self._reap(now)
         fired = []
         for kind in self.due(now):
             trigger = self.definitions[kind][2]
-            args = build_arguments(kind, self.python, self.base, self.log_dir)
-            self.launch(kind, args)
-            self._next[kind] = next_run(trigger, self.plan[kind], now)
+            # 先算好下一档；跳过推到下一档，启动失败则隔 LAUNCH_RETRY 重试（不晚于下一档）。
+            nxt = next_run(trigger, self.plan[kind], now)
+            if self._is_running(kind):
+                _log(f"{kind} 上一次运行尚未结束，跳过本次到期")
+                self._next[kind] = nxt
+                continue
+            try:
+                args = build_arguments(kind, self.python, self.base, self.log_dir)
+                proc = self.launch(kind, args)
+            except Exception as e:          # 单个任务启动失败不能拖垮整轮
+                self.status[kind]["error"] = f"{type(e).__name__}: {e}"
+                retry = min(nxt, now + LAUNCH_RETRY)
+                _log(f"{kind} 启动失败：{type(e).__name__}: {e}；{retry:%H:%M} 重试")
+                self._next[kind] = retry
+                continue
+            if proc is not None and hasattr(proc, "poll"):
+                self.children.append((kind, proc))
+            self.status[kind].update(started=now, finished=None, exit_code=None,
+                                     error=None, runs=self.status[kind]["runs"] + 1)
+            self._next[kind] = nxt
             fired.append(kind)
-        self._reap()
         return fired
 
     def run(self, stop=None, interval=30):
@@ -104,25 +136,48 @@ class DockerRunner:
 
     def _spawn(self, kind, args):
         self.log_dir.mkdir(parents=True, exist_ok=True)
-        self.children.append(subprocess.Popen(
+        return subprocess.Popen(
             args, cwd=str(self.base), stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT,
-            start_new_session=os.name != "nt"))
+            start_new_session=os.name != "nt")
 
-    def _reap(self):
-        self.children = [p for p in self.children if p.poll() is None]
+    def _is_running(self, kind):
+        """同一任务上一次还在跑时不再叠加启动。
+
+        只看 ``_reap`` 之后留下的 ``children``，不再二次 poll：否则子进程恰好在
+        reap 与这里之间退出时，会启动新一轮却漏记上一轮的退出码。"""
+        return any(k == kind for k, _ in self.children)
+
+    def _reap(self, now=None):
+        """回收已退出的子进程，把退出码与结束时间写入 ``status``。"""
+        now = now or self.now()
+        alive = []
+        for kind, proc in self.children:
+            code = proc.poll()
+            if code is None:
+                alive.append((kind, proc))
+                continue
+            self.status[kind]["exit_code"] = code
+            self.status[kind]["finished"] = now
+            if code:
+                _log(f"{kind} 退出码 {code}")
+        self.children = alive
 
     def _stop_children(self):
-        for proc in self.children:
+        for kind, proc in self.children:
             self._signal(proc, "terminate")
+            code = None
             try:
-                proc.wait(timeout=5)
+                code = proc.wait(timeout=5)
             except Exception:
                 self._signal(proc, "kill")
                 try:
-                    proc.wait(timeout=5)
+                    code = proc.wait(timeout=5)
                 except Exception:
                     pass
+            if code is not None:
+                self.status[kind]["exit_code"] = code
+                self.status[kind]["finished"] = self.now()
         self.children.clear()
 
     @staticmethod

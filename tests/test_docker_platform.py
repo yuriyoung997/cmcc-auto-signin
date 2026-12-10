@@ -121,6 +121,26 @@ class TestRequestAuthorization(unittest.TestCase):
             server.server_close()
 
 
+class _FakeProc:
+    """假的 Popen：不派生真实进程，只按 ``code`` 回答 poll()。"""
+
+    def __init__(self, code=None):
+        self.code = code
+        self.pid = 4242
+
+    def poll(self):
+        return self.code
+
+    def wait(self, timeout=None):
+        return self.code
+
+    def terminate(self):
+        pass
+
+    def kill(self):
+        pass
+
+
 class TestDockerRunner(unittest.TestCase):
     def test_default_plan_matches_dashboard(self):
         self.assertEqual(docker_runner.DEFAULT_PLAN, dict(dashboard.SCHED_PLAN))
@@ -175,6 +195,126 @@ class TestDockerRunner(unittest.TestCase):
             base="/app", log_dir="/data/logs")
         self.assertEqual(runner.tick(datetime(2026, 12, 5, 11, 39)), [])
         self.assertEqual(fired, [])
+
+    def test_launch_failure_does_not_block_other_due_tasks(self):
+        """同一轮里第一个任务启动抛错，后面到期的任务仍要被调度。"""
+        fixed = datetime(2026, 12, 5, 11, 40)
+        attempts, fired = [], []
+        definitions = {"morning": dashboard.SCHED_DEF["morning"],
+                       "daily": dashboard.SCHED_DEF["morning"]}
+
+        def launch(kind, args):
+            attempts.append(kind)
+            if kind == "morning":
+                raise OSError("spawn failed")
+            fired.append(kind)
+
+        runner = docker_runner.DockerRunner(
+            definitions, {"morning": "11:40", "daily": "11:40"},
+            launch=launch, now=lambda: fixed, base="/app", log_dir="/data/logs")
+
+        self.assertEqual(runner.tick(fixed), ["daily"])
+        self.assertEqual(attempts, ["morning", "daily"])
+        self.assertEqual(fired, ["daily"])
+        self.assertIn("spawn failed", runner.status["morning"]["error"])
+        self.assertEqual(runner.status["morning"]["runs"], 0)
+
+        # 失败的不会被下个 tick 立刻重试，而是隔 LAUNCH_RETRY（5 分钟）再试
+        self.assertEqual(runner.tick(datetime(2026, 12, 5, 11, 41)), [])
+        self.assertEqual(attempts, ["morning", "daily"])
+        self.assertEqual(runner.next_at["morning"], datetime(2026, 12, 5, 11, 45))
+        self.assertEqual(runner.tick(datetime(2026, 12, 5, 11, 45)), [])
+        self.assertEqual(attempts, ["morning", "daily", "morning"])
+
+    def test_reap_records_exit_code_and_finish_time(self):
+        fixed = datetime(2026, 12, 5, 11, 40)
+        proc = _FakeProc()
+        runner = docker_runner.DockerRunner(
+            {"morning": dashboard.SCHED_DEF["morning"]}, {"morning": "11:40"},
+            launch=lambda kind, args: proc, now=lambda: fixed,
+            base="/app", log_dir="/data/logs")
+
+        runner.tick(fixed)
+        self.assertIsNone(runner.status["morning"]["exit_code"])
+
+        proc.code = 3
+        later = datetime(2026, 12, 5, 11, 41)
+        runner.tick(later)
+        self.assertEqual(runner.status["morning"]["exit_code"], 3)
+        self.assertEqual(runner.status["morning"]["finished"], later)
+        self.assertEqual(runner.children, [])
+
+    def test_running_task_is_not_started_twice(self):
+        fixed = datetime(2026, 12, 5, 6, 0)
+        proc = _FakeProc()          # 一直运行中
+        launches = []
+        runner = docker_runner.DockerRunner(
+            {"daily": dashboard.SCHED_DEF["daily"]}, {"daily": "06:00"},
+            launch=lambda kind, args: (launches.append(kind), proc)[1],
+            now=lambda: fixed, base="/app", log_dir="/data/logs")
+
+        self.assertEqual(runner.tick(fixed), ["daily"])
+        # 一小时后再次到期，但上一次还在运行，不得重复启动
+        self.assertEqual(runner.tick(datetime(2026, 12, 5, 7, 0)), [])
+        self.assertEqual(launches, ["daily"])
+        self.assertEqual(runner.next_at["daily"], datetime(2026, 12, 5, 8, 0))
+
+        # 上一次结束后下一档正常启动
+        proc.code = 0
+        self.assertEqual(runner.tick(datetime(2026, 12, 5, 8, 0)), ["daily"])
+        self.assertEqual(launches, ["daily", "daily"])
+
+    def test_new_start_clears_previous_result(self):
+        t0 = datetime(2026, 12, 5, 6, 0)
+        procs = [_FakeProc(3), _FakeProc()]
+        runner = docker_runner.DockerRunner(
+            {"daily": dashboard.SCHED_DEF["daily"]}, {"daily": "06:00"},
+            launch=lambda kind, args: procs.pop(0), now=lambda: t0,
+            base="/app", log_dir="/data/logs")
+        runner.tick(t0)
+        # 第二档：先回收第一次（退出码 3），再启动新一轮，旧结果须清空
+        runner.tick(datetime(2026, 12, 5, 7, 0))
+        st = runner.status["daily"]
+        self.assertIsNone(st["exit_code"])
+        self.assertIsNone(st["finished"])
+        self.assertEqual(st["started"], datetime(2026, 12, 5, 7, 0))
+        self.assertEqual(st["runs"], 2)
+
+    def test_running_check_does_not_repoll_after_reap(self):
+        """reap 时还在跑、随后才退出：本轮仍视为运行中，不得漏记退出码另起一轮。"""
+        t0 = datetime(2026, 12, 5, 6, 0)
+
+        class _ExitsAfterFirstPoll(_FakeProc):
+            def poll(self):
+                code, self.code = self.code, 0
+                return code
+
+        proc = _ExitsAfterFirstPoll()
+        launches = []
+        runner = docker_runner.DockerRunner(
+            {"daily": dashboard.SCHED_DEF["daily"]}, {"daily": "06:00"},
+            launch=lambda kind, args: (launches.append(kind), proc)[1],
+            now=lambda: t0, base="/app", log_dir="/data/logs")
+        runner.tick(t0)
+        self.assertEqual(runner.tick(datetime(2026, 12, 5, 7, 0)), [])
+        self.assertEqual(launches, ["daily"])
+        # 下一轮 reap 才记到退出码
+        runner.tick(datetime(2026, 12, 5, 7, 30))
+        self.assertEqual(runner.status["daily"]["exit_code"], 0)
+
+    def test_stop_children_records_exit_code(self):
+        t0 = datetime(2026, 12, 5, 6, 0)
+        proc = _FakeProc()
+        runner = docker_runner.DockerRunner(
+            {"daily": dashboard.SCHED_DEF["daily"]}, {"daily": "06:00"},
+            launch=lambda kind, args: proc, now=lambda: t0,
+            base="/app", log_dir="/data/logs")
+        runner._signal = lambda p, name: setattr(p, "code", -15)
+        runner.tick(t0)
+        runner._stop_children()
+        self.assertEqual(runner.children, [])
+        self.assertEqual(runner.status["daily"]["exit_code"], -15)
+        self.assertEqual(runner.status["daily"]["finished"], t0)
 
 
 class TestContainerArtifacts(unittest.TestCase):
