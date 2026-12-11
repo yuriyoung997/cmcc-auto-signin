@@ -16,8 +16,8 @@
 配置来源（优先级：环境变量 > config.json > 默认值）：
   CMCC_APP_TOKEN     App 原生票据，形如 "JSESSIONID=...; UID=...; ticketID=NingBo"（需抓包获取）
   CMCC_PHONE         手机号（用于生成 userCheckId = 手机号十六进制）
-  CMCC_PROVINCE_CODE 省编码，如 731（湖南）
-  CMCC_CITY_CODE     市编码，如 0731
+  CMCC_PROVINCE_CODE 省编码，如 591（福建）；不填则按「未识别」留空，导入抓包会自动写入
+  CMCC_CITY_CODE     市编码，如 0596（漳州）；同上
   CMCC_ACTIVITY_ID   活动 ID，默认 1021122301
   CMCC_CHANNEL_ID    渠道 ID，默认 P00000109876
   CMCC_SERVERCHAN_SENDKEY / CMCC_BARK_URL  通知渠道（可选）
@@ -48,9 +48,10 @@ from pathlib import Path
 import requests
 from requests.adapters import HTTPAdapter
 
+import region
 from common import (_swallow, app_base, assert_safe_url, atomic_write_json,
                     emit_result, load_global_settings, load_json,
-                    notify as _common_notify, record_award, setup_utf8)
+                    notify as _common_notify, record_award, setup_utf8, update_json)
 
 # ---------------------------------------------------------------- 常量
 
@@ -91,8 +92,10 @@ class Config:
 
         self.app_token = env.get("CMCC_APP_TOKEN", file_cfg.get("app_token", ""))
         self.phone = env.get("CMCC_PHONE", file_cfg.get("phone", ""))
-        self.province_code = env.get("CMCC_PROVINCE_CODE", file_cfg.get("province_code", "731"))
-        self.city_code = env.get("CMCC_CITY_CODE", file_cfg.get("city_code", "0731"))
+        # 地区不再给默认省份：以前默认 731/0731（湖南），没识别的号会被悄悄当成湖南号。
+        # 抓包导入会写入真实值；留空时登录前打一条提示（见 exchange_session）。
+        self.province_code = str(env.get("CMCC_PROVINCE_CODE", file_cfg.get("province_code", "")) or "")
+        self.city_code = str(env.get("CMCC_CITY_CODE", file_cfg.get("city_code", "")) or "")
         self.carrier_operator = file_cfg.get("carrier_operator", "002")
         self.app_version_code = file_cfg.get("app_version_code", "12.5.2")
         # 领券中心的 UID（HAR 导入写入），优先于 app_token 里的 UID
@@ -217,6 +220,8 @@ def exchange_session(cfg: Config, *, use_jwt_cache=True) -> tuple[requests.Sessi
         raise RuntimeError("登录页未返回 sid，SSO 入口可能已变更")
     login_url = BASE + "/qwhdsso" + m_app.group(1)
 
+    if not region.of_config(cfg)[0]:
+        log.warning("未识别该号的省份/地市，登录时不带地区；导入一次抓包即可自动识别")
     base_body = {
         "provinceCode": cfg.province_code,
         "cityCode": cfg.city_code,
@@ -259,6 +264,7 @@ def exchange_session(cfg: Config, *, use_jwt_cache=True) -> tuple[requests.Sessi
     data = resp["data"]
     if use_jwt_cache:
         save_jwt_cache(cfg, data.get("jwt"))
+    learn_region(cfg, data)
 
     # ③ 访问带 token 的活动页，服务器 Set-Cookie: QWHD_SESSION_TOKEN
     # URL 来自服务端响应，按 SSRF 防护约束在 wx.10086.cn 域内，且不跟随重定向
@@ -272,6 +278,32 @@ def exchange_session(cfg: Config, *, use_jwt_cache=True) -> tuple[requests.Sessi
     token_name = next(n for n in s.cookies.keys() if n.endswith("SESSION_TOKEN"))
     log.info("活动会话建立成功（%s）", token_name)
     return s, data["url"]
+
+
+def learn_region(cfg: Config, data) -> None:
+    """登录响应里若带地区字段，就以服务端为准记进账号配置（尽力而为，读不到不动）。
+
+    只改 province_code / city_code 两个字段；环境变量指定了地区时以环境变量为准，不回写。
+    """
+    prov, city = region.from_login_data(data)
+    if not prov:
+        return
+    old = region.of_config(cfg)
+    if (prov, city or old[1]) == old:
+        return
+    city = city or (old[1] if old[0] == prov else "")
+    log.info("登录响应给出地区：%s（原配置：%s）", region.label(prov, city), region.label(*old))
+    cfg.province_code, cfg.city_code = prov, city
+    path = getattr(cfg, "config_path", "")
+    if not path or os.environ.get("CMCC_PROVINCE_CODE") or not Path(path).exists():
+        return
+
+    def merge(cur):
+        cur["province_code"], cur["city_code"] = prov, city
+    try:
+        update_json(Path(path), merge, indent=2)
+    except (OSError, ValueError, TypeError) as e:
+        log.debug("地区写回配置失败：%s", type(e).__name__)
 
 
 # ---------------------------------------------------------------- 业务接口

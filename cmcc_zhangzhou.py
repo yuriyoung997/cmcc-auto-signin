@@ -32,6 +32,7 @@ import time
 
 import requests
 
+import region
 from cmcc_extra import ActConfig
 from cmcc_sign import Config, api_headers, exchange_session
 from common import emit_result, record_award, setup_utf8
@@ -115,6 +116,15 @@ def open_session(cfg: Config) -> tuple:
 
 
 def run(cfg: Config, *, dry_run: bool = False, max_draws: int = 5) -> dict:
+    # 活动限漳州移动：已识别为别的地市就不换票了，没识别交给服务端判
+    ok, why = region.gate("zhangzhou", cfg)
+    if not ok:
+        log.info("%s", why)
+        return {"plat": "zhangzhou_flipcard", "token": "skip", "activity_id": "1026091528",
+                "dry_run": bool(dry_run), "can_play": False, "draws": 0, "prizes": [],
+                "skipped": why}
+    if "未识别" in why:
+        log.warning("%s", why)
     s, referer = open_session(cfg)
     first = get_chance(s, referer)
     out = {

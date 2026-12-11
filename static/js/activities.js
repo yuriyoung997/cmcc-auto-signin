@@ -54,20 +54,25 @@ export function renderAccounts(){
     setHtml(box,html`<div class="empty">还没有账号。点下面「新建账号」填手机号，再导入一次抓包文件即可。</div>`);
     return;
   }
-  setHtml(box,html`<div class="tablewrap" tabindex="0" role="region" aria-label="账号列表"><table class="fbtab"><caption class="sr-only">账号列表：号码、账号类型、平台、配置文件、凭证、失败推送与操作</caption><thead><tr>
-    <th scope="col" class="col-phone">号码</th><th scope="col" class="col-type">账号类型</th><th scope="col" class="col-plat">平台</th><th scope="col">配置文件</th><th scope="col" class="col-badge">凭证</th><th scope="col" class="col-badge">失败推送</th><th scope="col" class="col-act">操作</th>
+  setHtml(box,html`<div class="tablewrap" tabindex="0" role="region" aria-label="账号列表"><table class="fbtab"><caption class="sr-only">账号列表：号码、地区、账号类型、平台、配置文件、凭证、失败推送与操作</caption><thead><tr>
+    <th scope="col" class="col-phone">号码</th><th scope="col" class="col-region">地区</th><th scope="col" class="col-type">账号类型</th><th scope="col" class="col-plat">平台</th><th scope="col">配置文件</th><th scope="col" class="col-badge">凭证</th><th scope="col" class="col-badge">失败推送</th><th scope="col" class="col-act">操作</th>
     </tr></thead><tbody>${accts.map(a=>{
       const notify=(a.has_bark||a.has_sendkey||a.has_pushplus)
         ? html`<span class="badge ok">已配置</span>` : html`<span class="badge na">未配置</span>`;
       const tok=tokenBadge(tokState(a));
+      // 地区来自抓包导入（App 自己发的登录请求）；没识别就明说，不猜
+      const local=(a.regional_activities||[]).join('、');
+      const reg=a.region?html`<span title="${local?'本地活动：'+local:'暂无本地专属活动'}">${a.region}</span>`
+        : html`<span class="badge na" title="导入一次抓包即可自动识别省份和地市">未识别</span>`;
       return html`<tr><td>${a.phone?mask(a.phone):'（未填手机号）'}</td>
+        <td>${reg}</td>
         <td>${a.account_type==='global'?html`<span class="badge go" title="中国移动全球通">全球通</span>`:html`<span class="badge na">普通</span>`}</td>
         <td>${PLAT_CN[a.plat]||a.plat}</td>
         <td><code>${a.file}</code></td><td>${tok}</td><td>${notify}</td>
         <td class="col-act"><button type="button" class="btn sm" data-nobusy data-act="edit-account" data-file="${a.file}">编辑</button>
           <button type="button" class="btn sm danger" data-nobusy data-act="delete-account" data-file="${a.file}">删除</button></td></tr>`;
     })}</tbody></table></div>
-    <div class="scrollhint">← 表格可左右滑动，查看平台、凭证与操作 →</div>`);
+    <div class="scrollhint">← 表格可左右滑动，查看地区、平台、凭证与操作 →</div>`);
 }
 
 // 删除账号：二次确认，删完刷新状态（历史到账台账保留，见后端 account_delete）

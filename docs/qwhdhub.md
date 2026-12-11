@@ -12,7 +12,10 @@ JSESSIONID=<uuid>; UID=<32位hex>; Comment=SessionServer-unity; Path=/;HTTPOnly;
 - 凭证失效由 `MobileMailWatch` + 任务失败推送发现，收到新 HAR 后自动补跑；
   不再单独探测寿命
 - `ticketID` 是城市标识（如 `NingBo`、`Luoyang`、`POD9`）
-- `province_code` / `city_code` / `carrier_operator` 等字段从登录响应里取
+- `province_code` / `city_code` 由 HAR 导入从 App 自己发的 `appTokenLogin` / `refreshSession`
+  请求体里取（见 `region.py`）；登录响应若带地区字段也会以它为准回写（尚无带响应体的抓包，未实测）。
+  都没有时留空、日志提示「未识别」，不再默认某个省
+- `carrier_operator` 等字段同样从登录请求体里取
 
 ### app_token 本质是「中国移动 App 自己的会话 cookie」
 

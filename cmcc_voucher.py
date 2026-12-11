@@ -39,6 +39,7 @@ import requests
 from Crypto.Cipher import AES
 from Crypto.Util.Padding import pad, unpad
 
+import region
 from cmcc_sign import Config, notify
 from common import _swallow, is_paid_pack, record_award
 
@@ -70,11 +71,11 @@ HDR_API = {
     "x-requested-with": "XMLHttpRequest",
 }
 
-# initMessage 的 deviceInfo，来自抓包；服务端只做基本校验，账号间可通用
+# initMessage 的 deviceInfo，来自抓包；服务端只做基本校验，账号间可通用。
+# 登录地区（loginProvince / loginCity）按账号填，不再写死漳州（见 open_session）。
 DEVICE_INFO = {
     "sb": "apple", "sn": "iPhone11,6", "osType": "ios",
     "packageName": "cn.10086.app", "imei": "A1C862F4CC5F41BCA26D692E5218C1D",
-    "loginProvince": "591", "loginCity": "0596",
 }
 
 
@@ -135,8 +136,11 @@ def _post(session: requests.Session, url: str, payload: dict, headers: dict) -> 
 def open_session(cfg: Config, uid: str) -> requests.Session:
     """用 UID 换 jsessionid-cmcc，返回带会话 cookie 的 session。"""
     device = dict(DEVICE_INFO)
-    device["loginProvince"] = cfg.province_code or device["loginProvince"]
-    device["loginCity"] = cfg.city_code or device["loginCity"]
+    prov, city = region.of_config(cfg)
+    if not prov:
+        log.warning("未识别该号的省份/地市，领券中心登录不带地区；导入一次抓包即可自动识别")
+    device["loginProvince"] = prov
+    device["loginCity"] = city
     data = _aes_encode(json.dumps(
         {"UID": uid, "sign": build_sign(uid), "deviceInfo": device},
         ensure_ascii=False, separators=(",", ":")).encode(), double=False)

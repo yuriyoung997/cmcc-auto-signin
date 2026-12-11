@@ -43,6 +43,7 @@ from common import (PLAT_STATS_FIELDS, VERSION, _swallow, account_configs, asser
                     child_cmd, known_dead, load_global_settings, load_policy,
                     pushplus_token_ok, save_global_settings, save_policy,
                     stats_key, swallowed_diagnostics, update_json)
+import region
 import webauth
 from cmcc_platform.paths import dashboard_data_dir, dashboard_data_root
 from stats_store import (  # noqa: F401 - 兼容出口：dashboard.update_stats 等旧调用继续可用
@@ -412,14 +413,26 @@ def scan_accounts():
             tok = str(cfg.get(field) or "")
             state = "empty" if (not tok or "<" in tok) else "filled"
             # 只报「有没有配推送」，不把 Bark 地址 / SendKey 本身吐给页面
+            prov, city = region.of_config(cfg)
             out.append({"key": f.stem, "plat": plat, "file": str(f.relative_to(_data_root())),
                         "phone": str(cfg.get("phone") or ""), "token_state": state,
+                        "province_code": prov, "city_code": city,
+                        "region": region.label(prov, city) if prov else "",
                         "account_type": "global" if cfg.get("account_type") == "global" else "normal",
                         "has_bark": bool(str(gs.get("bark_url") or cfg.get("bark_url") or "").strip()),
                         "has_sendkey": bool(str(gs.get("serverchan_sendkey") or
                                                 cfg.get("serverchan_sendkey") or "").strip()),
                         "has_pushplus": bool(str(gs.get("pushplus_token") or
                                                  cfg.get("pushplus_token") or "").strip())})
+    # 地区只在全国签到配置里有（抓包导入写入）；同号的福建活动配置借用它显示
+    known = {a["phone"]: a for a in out if a["phone"] and a["province_code"]}
+    for a in out:
+        src = known.get(a["phone"])
+        if not a["province_code"] and src:
+            a.update({k: src[k] for k in ("province_code", "city_code", "region")})
+        # 该号能参加的地区活动（按 region.ACTIVITIES 登记表匹配；全国活动不列）
+        a["regional_activities"] = [region.ACTIVITIES[x]["name"] for x in
+                                    region.regional_for(a["province_code"], a["city_code"])]
     return out
 
 

@@ -33,6 +33,7 @@ from Crypto.Util.Padding import unpad
 
 from common import (_swallow, account_configs, atomic_write_json, app_base, find_har_files, notify,
                     seed_platform_stats, stats_key, update_json)
+import region
 from cmcc_session import (decrypt_req_body, device_profile_from_dict,
                           xk_from_token)
 
@@ -167,6 +168,14 @@ def parse_har_text(text):
     device = {}
     # 脱敏号码线索：/qwhdhub/api/mark/user/info 的 nickName 形如 138****4167
     masked_hint = ""
+    # 号码归属地区：App 自己发的 refreshSession（tel/prov/city）、appTokenLogin
+    # （provinceCode/cityCode）请求体里都有，按号码记最新一条
+    regions = {}
+
+    def note_region(phone, prov, city, ts):
+        p, c = region.normalize(prov, city)
+        if p and PHONE_RE.fullmatch(phone or "") and ts >= regions.get(phone, {}).get("ts", ""):
+            regions[phone] = {"province_code": p, "city_code": c, "ts": ts}
 
     for e in entries:
         req = e.get("request") or {}
@@ -182,13 +191,14 @@ def parse_har_text(text):
             xk, xk_ts = entry_xk, ts
 
         # ---- App 设备指纹（x-qen=2 的明文 body + 该请求 UA）----
-        if not device and str(hdr.get("x-qen") or "") == "2":
+        if str(hdr.get("x-qen") or "") == "2":
             post = req.get("postData") or {}
-            prof = device_profile_from_dict(
-                decrypt_req_body(str(post.get("text") or "")),
-                str(hdr.get("user-agent") or ""))
-            if prof:
-                device = prof
+            plain = decrypt_req_body(str(post.get("text") or ""))
+            if not device:
+                prof = device_profile_from_dict(plain, str(hdr.get("user-agent") or ""))
+                if prof:
+                    device = prof
+            note_region(str(plain.get("tel") or ""), plain.get("prov"), plain.get("city"), ts)
 
         # ---- 领券中心：initMessage 给 UID，couponQry 给手机号 ----
         if origin.scheme == "https" and origin.hostname == VOUCHER_HOST:
@@ -288,6 +298,7 @@ def parse_har_text(text):
                         phone = m.group(0)
                 if phone and (phone not in qwhd or ts >= qwhd[phone]["ts"]):
                     qwhd[phone] = {"token": tk, "body": body, "ts": ts}
+                note_region(phone, body.get("provinceCode"), body.get("cityCode"), ts)
                 if phone:
                     mobiles.add(phone)
 
@@ -394,7 +405,7 @@ def parse_har_text(text):
             "voucher": voucher, "masked": masked_hint, "qqt": qqt,
             "qqt_seen": bool(qqt_events), "qqt_phones": sorted(qqt_phones),
             "qqt_masked_seen": bool(qqt_masked_phones), "xk": xk,
-            "device": device}
+            "device": device, "regions": regions}
 
 
 def _read_json(path):
@@ -538,6 +549,42 @@ def _same_phone(phone, observed):
                 and phone[:3] == observed[:3] and phone[-4:] == observed[-4:])
 
 
+def _region_for(parsed, phone, body, old):
+    """该号的地区：appTokenLogin 请求体 > 同一份抓包里的 refreshSession > 原配置。"""
+    found = region.normalize(body.get("provinceCode"), body.get("cityCode"))
+    if found[0]:
+        return found
+    hit = (parsed.get("regions") or {}).get(phone) or {}
+    found = region.normalize(hit.get("province_code"), hit.get("city_code"))
+    if found[0]:
+        return found
+    return region.of_config(old)
+
+
+def _import_regions(parsed, report):
+    """抓包里认出了地区、但这次没更新票据的号：只补地区两个字段（不碰凭证）。"""
+    for phone, hit in sorted((parsed.get("regions") or {}).items()):
+        path = BASE / "configs" / f"{phone[-4:]}.json"
+        if not path.exists():
+            continue
+        old = _read_json(path)
+        if old.get("phone") != phone:
+            continue
+        new = (hit["province_code"], hit["city_code"])
+        if region.of_config(old) == new:
+            continue
+
+        def merge(current, new=new):
+            current["province_code"], current["city_code"] = new
+        try:
+            update_json(path, merge, indent=2)
+        except (OSError, ValueError, TypeError):
+            # 地区只是附加信息：不用 ✓/✗ 开头，免得影响「导入成败、是否删抓包」的判定
+            report.append(f"· {path.stem}：地区保存失败")
+            continue
+        report.append(f"· {path.stem}：识别到地区 {region.label(*new)}")
+
+
 def _import_national(parsed, report):
     """导入全国签到票据，返回实测登录成功并已写入的账号数。"""
     verified = 0
@@ -552,11 +599,13 @@ def _import_national(parsed, report):
         if old.get("phone") and old["phone"] != phone:
             report.append(f"✗ 全国 {path.stem}：尾号对应多份配置，未更新")
             continue
+        prov, city = _region_for(parsed, phone, entry.get("body") or {}, old)
         body = entry.get("body") or {}
         candidate = {
             "app_token": entry["token"], "phone": phone,
-            "province_code": str(body.get("provinceCode") or old.get("province_code") or "591"),
-            "city_code": str(body.get("cityCode") or old.get("city_code") or "0596"),
+            # 地区只认抓包里 App 自己发的值或原配置；都没有就留空（不再默认漳州）
+            "province_code": prov,
+            "city_code": city,
             "carrier_operator": str(body.get("carrierOperator") or old.get("carrier_operator") or "002"),
             "app_version_code": str(body.get("appVersionCode") or old.get("app_version_code") or "12.5.7"),
             "activity_id": old.get("activity_id") or "1021122301",
@@ -573,7 +622,7 @@ def _import_national(parsed, report):
             reason = "App 票据已过期" if "过期" in str(e) else type(e).__name__
             report.append(f"✗ 全国 {path.stem}：实测登录或保存失败（{reason}），保留原配置")
             continue
-        report.append(f"✓ 全国 {path.stem}：实测登录成功，已更新配置")
+        report.append(f"✓ 全国 {path.stem}：实测登录成功，已更新配置（地区：{region.label(prov, city)}）")
         _mark_verified(path.stem, "token_qwhd", report)
         verified += 1
     return verified
@@ -879,6 +928,7 @@ def apply(text, key=None, source_path=None):
         _save_device_profile(p.get("device"), report)
     elif p.get("device"):
         report.append("设备指纹未更新：同一份 HAR 里没有实测成功的全国票据")
+    _import_regions(p, report)
     _import_bass(p, key, report)
     _import_voucher(p, report)
     before_qqt = len(report)

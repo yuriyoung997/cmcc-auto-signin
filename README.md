@@ -512,6 +512,12 @@ python cmcc_xunbao.py --key 3239 --invite # 生成好友助力链接
 
 > **多号正确姿势**（2026-12-09，23:30 定稿）：一次抓包 → 导入时自动提取共享的 `xk` 与设备指纹 → 每个号各自导入自己的 `app_token` → 每 **15 分钟**跑一次 `--app-keepalive`。票只要不空过 30 分钟就一直活着，全程不用开 App，也就没有切号顶号。
 
+### 号码地区与地区活动
+
+每个号的省份和地市（如「福建·漳州」）在导入抓包时自动识别，来源是抓包里 App 自己发出的 `appTokenLogin`（`provinceCode` / `cityCode`）或 `refreshSession`（`prov` / `city`）请求；只抓到续期请求、没有新票据时也会补上地区。控制台「凭证与账号」的账号表有「地区」一列，鼠标停在上面能看到该号能参加的本地活动。手动填配置时 `province_code` / `city_code` 留空即可，没识别的号显示「未识别」，**不再默认成某个省**（以前全国签到默认湖南 731/0731、导入默认漳州 591/0596）。
+
+活动面向哪里登记在 `region.py` 的 `ACTIVITIES` 表里：全国活动所有号都跑；福建活动（BASS、砍价、天天打卡、优惠专区、消消乐、环闽寻宝）只跑福建号；地市活动（目前是漳州翻卡）只跑该地市的号。`run_all.py` 按这张表给每个平台挑账号，地区对不上的号会打一行「跳过」说明。地区还没识别的号照常尝试，交给服务端判断。以后接新的地市活动，在表里加一行、再写活动脚本即可。
+
 ### 刷新 BASS
 
 抓包任意 `wap.fj.10086.cn` 请求的 `Authorization: Bearer <36位UUID>`，用 HAR 导入会自动按手机号归入 `configs_fj/<尾号>.json`（如 `3239.json`、`4167.json`）。这是**账号级 BASS 平台票，跨活动通用**——灵宠、环闽寻宝、周三充值、满意度2026 共用一个 Bearer，不必从某个活动单独抓。
@@ -611,6 +617,7 @@ python pull_token_phone.py --save     # Android Termux
 ├── cmcc_zhangzhou.py       漳州专属翻卡抽奖
 ├── cmcc_fj_clock.py        福建天天打卡（checkOpen → doClockIn → 回读，领未领取卡券）
 ├── har_import.py           从 HAR 提取 qwhdhub + BASS 凭证并写配置
+├── region.py               号码地区识别（省份 / 地市）与活动适用地区登记表
 ├── mail_watch.py           邮箱收 HAR 附件并自动导入与补跑
 ├── dashboard.py            图形控制台后端（HTTP API + 任务调度）
 ├── static/                 控制台前端静态资源（打包时由 spec 的 datas 整体带上）

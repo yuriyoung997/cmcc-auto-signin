@@ -402,6 +402,7 @@ details.guide ol,details.guide ul{margin:var(--sp-2) 0 var(--sp-1) 1.25rem}
 .col-plat{width:8rem}
 .col-type{width:6.25rem}   /* 放宽到 100px：全球通徽章不再被挤折行 */
 .col-phone{width:9.5rem}
+.col-region{width:7rem}   /* 「福建·漳州」一行放得下 */
 .col-badge{width:7.5rem}
 table th.col-ops,table td.col-ops,table th.col-act,table td.col-act,table th.num,table td.num{text-align:right}
 td.col-ops{white-space:nowrap}

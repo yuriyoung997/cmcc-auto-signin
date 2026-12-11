@@ -26,6 +26,7 @@ from pathlib import Path
 
 import requests
 
+import region
 from cmcc_extra import ActConfig, api_call
 from cmcc_sign import Config, exchange_session, notify
 from common import account_configs, app_base, record_award
@@ -51,8 +52,14 @@ def draw(s: requests.Session, referer: str) -> dict:
 
 
 def run(cfg: Config, go: bool, max_draws: int = MAX_DRAWS) -> list[str]:
-    s, referer = _session(cfg)
     lines = [f"账号 {cfg.phone[-4:] if cfg.phone else '????'}:"]
+    # 活动限漳州移动：已识别为别的地市就不换票了，没识别交给服务端判
+    ok, why = region.gate("zhangzhou", cfg)
+    if not ok:
+        return lines + [f"  {why}"]
+    if "未识别" in why:
+        lines.append(f"  {why}")
+    s, referer = _session(cfg)
     draws = 0
     while draws < max_draws:
         chance = check_chance(s, referer)

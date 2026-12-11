@@ -33,6 +33,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import region
+
 from common import (RotatingLog, Tee, RESULT_MARK, account_configs, app_base, atomic_write_json, child_cmd, file_lock,
                     collect_notify_settings, load_awards,
                     load_json, load_policy, notify, notify_credentials, notify_once, parse_result,  # noqa: F401  测试用 mock.patch.object 按字符串引用 run_all.notify，须保留
@@ -413,6 +415,45 @@ PLATFORMS = {
 }
 
 MAX_WORKERS = 4
+
+
+def _known_regions() -> dict:
+    """手机号 → (省, 市)。地区只在全国签到配置里（抓包导入写入），福建活动配置按号码借用。"""
+    out = {}
+    d = BASE / "configs"
+    if not d.exists():
+        return out
+    for f in account_configs(d):
+        cfg = load_json(f, {}) or {}
+        if isinstance(cfg, dict) and cfg.get("phone") and region.of_config(cfg)[0]:
+            out[str(cfg["phone"])] = region.of_config(cfg)
+    return out
+
+
+def select_region_confs(key: str, confs) -> tuple[list, list]:
+    """按账号地区挑出能参加这个活动的账号，返回 (要跑的, 跳过说明)。
+
+    活动面向哪里登记在 region.ACTIVITIES：全国活动全收；地区活动只收对得上的号；
+    地区还没识别的号照跑（交给服务端判），不因为没识别就拦掉。
+    """
+    known = None
+    keep, skipped = [], []
+    for c in confs:
+        cfg = load_json(c, {}) or {}
+        if not isinstance(cfg, dict):
+            keep.append(c)
+            continue
+        if not region.of_config(cfg)[0] and cfg.get("phone"):
+            if known is None:
+                known = _known_regions()
+            prov, city = known.get(str(cfg["phone"]), ("", ""))
+            cfg = {**cfg, "province_code": prov, "city_code": city}
+        ok, why = region.gate(key, cfg)
+        if ok:
+            keep.append(c)
+        else:
+            skipped.append(f"{Path(c).stem}：{why}")
+    return keep, skipped
 
 
 def select_qqt_confs(confs) -> list:
@@ -1224,6 +1265,12 @@ def main():
                 continue
         if not confs:
             print(f"[{p['name']}] 没有配置文件（{d.name}/）")
+            continue
+        confs, skipped = select_region_confs(key, confs)
+        for line in skipped:
+            print(f"[{p['name']}] {line}")
+        if not confs:
+            print(f"[{p['name']}] 没有地区对得上的账号（活动限{region.scope_label(key)}），跳过")
             continue
 
         print("\n" + "=" * 66)

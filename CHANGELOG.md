@@ -4,6 +4,12 @@
 
 ## 未发布
 
+- 号码地区识别：导入抓包时从 App 自己发的登录 / 续期请求里读出每个号的省份和地市（只有续期请求时也补上），控制台账号表新增「地区」列。去掉三处互相矛盾的默认地区（全国签到默认湖南 731/0731、HAR 导入和领券中心默认漳州 591/0596），没识别就留空并在日志提示。新增 `region.py`。
+- 活动按地区自动匹配：`region.ACTIVITIES` 登记每个活动面向全国、福建还是某个地市；`run_all.py` 按账号地区挑号，地区对不上就跳过并说明，没识别的号照常尝试。漳州翻卡（`cmcc_zhangzhou.py` / `cmcc_flipcard.py`）对已识别为其它地市的号不再换票。
+- 拓展活动（周六游戏中心 / 追剧领福利 / 全民掼蛋）：单个活动换票或接口出错只记一行「失败」，不再丢掉已完成的结果、也不再跳过后面的活动。
+- HAR 导入：设备指纹只在同一份抓包里的全国票据实测登录成功后才写入 `configs/_device.json`，过期或别人的抓包不会再把会话续期用的指纹改坏。
+- 会话续期：`cmcc_session` 改从数据目录读取共享的 `configs/_device.json`，与 HAR 导入写入的位置一致（`CMCC_DATA_DIR`、macOS、Linux 下此前读不到）。
+
 ## v1.6.3 (2026-12-10)
 
 - 新增控制台计划任务「会话续期」（`MobileAppKeepalive`，每 15 分钟）：`run_all.py --app-keepalive` 通过 `run_app_keepalive.bat` 滑动续期 App 原生会话，Windows / macOS / Linux / Docker 的调度都支持（macOS/Linux/Docker 未真机验证）。「一键配置全部」会一并注册；没有可续期的账号或 Python < 3.12 时静默退出（退出码 0），不推送失败通知。曾手动注册 `CMCC-AppKeepalive` 的用户请先删除旧任务，避免重复执行。
