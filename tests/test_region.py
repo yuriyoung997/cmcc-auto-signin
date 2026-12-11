@@ -261,23 +261,97 @@ def test_zhangzhou_skips_other_city_without_login():
     assert out["can_play"] is False and "厦门" in out["skipped"]
 
 
-def test_flipcard_skips_other_city_without_login():
-    import cmcc_flipcard as F
+def test_zhangzhou_skips_other_province_without_login():
+    import cmcc_zhangzhou as Z
     cfg = SimpleNamespace(phone=PHONE, province_code="731", city_code="0731")
-    with mock.patch.object(F, "_session") as op:
-        lines = F.run(cfg, go=True)
+    with mock.patch.object(Z, "open_session") as op:
+        out = Z.run(cfg)
     op.assert_not_called()
-    assert any("跳过" in line for line in lines)
+    assert out["token"] == "skip" and "跳过" in out["skipped"]
 
 
-def test_flipcard_unknown_region_still_tries():
-    import cmcc_flipcard as F
+def test_zhangzhou_unknown_region_still_tries_when_run_by_hand(caplog):
+    import cmcc_zhangzhou as Z
     cfg = SimpleNamespace(phone=PHONE, province_code="", city_code="")
-    with mock.patch.object(F, "_session", return_value=("s", "r")), \
-         mock.patch.object(F, "check_chance", return_value={"code": "CANNOT_PLAY"}):
-        lines = F.run(cfg, go=False)
-    assert any("未识别" in line for line in lines)
-    assert any("机会已用完" in line for line in lines)
+    with mock.patch.object(Z, "open_session", return_value=("s", "r")), \
+         mock.patch.object(Z, "get_chance", return_value={"code": "CANNOT_PLAY"}), \
+         caplog.at_level("INFO", logger="zhangzhou"):
+        out = Z.run(cfg)
+    assert out["token"] == "ok" and out["draws"] == 0
+    assert "未识别" in caplog.text
+
+
+# ---------------------------------------------------------------- 地市活动进自动运行
+
+def test_auto_gate_city_activity_needs_known_region():
+    # 手动跑：没识别照试；自动运行：地市活动不盲试，全国 / 全省活动照旧
+    assert region.gate("zhangzhou", {})[0] is True
+    ok, why = region.auto_gate("zhangzhou", {})
+    assert ok is False and "抓包" in why and "漳州" in why
+    assert region.auto_gate("zhangzhou", {"province_code": "591", "city_code": "0596"})[0]
+    assert not region.auto_gate("zhangzhou", {"province_code": "591", "city_code": "0592"})[0]
+    assert not region.auto_gate("zhangzhou", {"province_code": "591"})[0]   # 只知道省
+    assert region.auto_gate("bass", {})[0] and region.auto_gate("qwhd", {})[0]
+
+
+def test_activity_end_date():
+    import datetime as dt
+    assert region.ACTIVITIES["zhangzhou"]["ends"] == "2026-12-31"
+    assert not region.ended("zhangzhou", dt.date(2026, 12, 31))   # 最后一天照跑
+    assert region.ended("zhangzhou", dt.date(2027, 1, 1))
+    assert not region.ended("qwhd", dt.date(2099, 1, 1))          # 没登记结束日期
+
+
+def _run_all_with(tmp_path, monkeypatch, argv, configs):
+    import run_all
+    d = tmp_path / "configs"
+    d.mkdir()
+    for name, cfg in configs.items():
+        (d / f"{name}.json").write_text(json.dumps(cfg), encoding="utf-8")
+    monkeypatch.setattr(run_all, "BASE", tmp_path)
+    for key in run_all.PLATFORMS:
+        monkeypatch.setitem(run_all.PLATFORMS, key, {**run_all.PLATFORMS[key], "dir": d})
+    monkeypatch.setattr(run_all, "load_policy", lambda: {})
+    monkeypatch.setattr(sys, "argv", ["run_all.py", *argv, "--dry-run"])
+    ran = {}
+
+    def fake_platform(key, confs, *a, **k):
+        ran[key] = sorted(Path(c).stem for c in confs)
+        return [(key, c, True, 0) for c in ran[key]]
+    monkeypatch.setattr(run_all, "run_platform", fake_platform)
+    run_all.main()
+    return ran
+
+
+def test_run_all_all_includes_zhangzhou_for_zhangzhou_numbers_only(tmp_path, monkeypatch, capsys):
+    ran = _run_all_with(tmp_path, monkeypatch, ["--platform", "all"], {
+        "zz": {"phone": PHONE, "app_token": "t", "province_code": "591", "city_code": "0596"},
+        "xm": {"phone": PHONE2, "app_token": "t", "province_code": "591", "city_code": "0592"},
+        "unk": {"phone": "13800138000", "app_token": "t"},
+    })
+    assert ran["zhangzhou"] == ["zz"]
+    assert ran["qwhd"] == ["unk", "xm", "zz"]           # 全国签到不受影响
+    out = capsys.readouterr().out
+    assert "厦门" in out and "不盲试" in out
+
+
+def test_run_all_skips_zhangzhou_after_it_ends(tmp_path, monkeypatch, capsys):
+    import run_all
+    monkeypatch.setattr(run_all.region, "ended", lambda key, today=None: key == "zhangzhou")
+    ran = _run_all_with(tmp_path, monkeypatch, ["--platform", "zhangzhou"], {
+        "zz": {"phone": PHONE, "app_token": "t", "province_code": "591", "city_code": "0596"},
+    })
+    assert "zhangzhou" not in ran
+    assert "活动已结束" in capsys.readouterr().out
+
+
+def test_zhangzhou_credential_handling():
+    import run_all
+    script = Path("cmcc_zhangzhou.py")
+    # 用的是全国签到同一张 app_token：失效判定、恢复判定与 qwhd 一致
+    assert ":qwhd:app_token:" in run_all._credential_key(script, Path("configs/a.json"))
+    assert run_all._credential_recovered(script, "[INFO] 活动会话建立成功（app_token）")
+    assert not run_all._credential_recovered(script, "执行失败：网络错误")
 
 
 # ---------------------------------------------------------------- 控制台

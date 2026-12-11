@@ -2,13 +2,18 @@
 # -*- coding: utf-8 -*-
 """漳州专属活动「山海漳州，感恩四季」——qwhdhub 翻卡抽奖。
 
-来自 2026-12-03 18:48 抓包，activityId=1026091528，
+来自 2026-11-29 与 2026-12-03 两次抓包，activityId=1026091528，到 2026-12-31 结束，
 活动规则明确写「活动对象：漳州移动客户」。它和全国满意度2026
 （cmcc_satisfaction.py，ch=jituan_*）是两套活动，不要混。
+原先另有一份 cmcc_flipcard.py 做同一个活动，已合并到这里。
+
+自动运行：run_all 的 all 平台里带上它（平台名 zhangzhou），只挑已识别为漳州（0596）
+的号；地区按 region.ACTIVITIES 登记表匹配，过了结束日期整个平台自动不跑。
 
 接口（wx.10086.cn，靠 QWHD_SESSION_TOKEN 会话 Cookie，不是 Bearer）：
-  GET /qwhdhub/redeem/getUserChance     CAN_PLAY / CANNOT_PLAY
-  GET /qwhdhub/lottery/lotterySafely    抽奖：SUCCESS(带奖品) / NOT_WON
+  GET /qwhdhub/redeem/getUserChance     CAN_PLAY / CAN_DO_TASK / CANNOT_PLAY
+  GET /qwhdhub/lottery/lotterySafely    抽奖：SUCCESS(带奖品) / NOT_WON；
+                                        11-29 的包里结果放在 status：WON / GET_PRIZE / OPPORTUNITY
   GET /qwhdhub/activity/info            活动名、规则、奖品列表
   GET /qwhdhub/activity/components      页面组件
   GET /qwhdhub/agreement/haveAgreed     是否已同意协议
@@ -102,11 +107,31 @@ def _prize_name(resp: dict) -> str:
     return str(data.get("prizeName") or "").strip()
 
 
+WIN_STATUSES = ("WON", "GET_PRIZE")
+
+
+def _is_win(resp: dict) -> bool:
+    return (str(resp.get("code") or "") == "SUCCESS"
+            or str(resp.get("status") or "") in WIN_STATUSES)
+
+
+def _outcome(resp: dict) -> str:
+    """把抽奖响应归成 win / again / lose / error（两次抓包的两种写法都认）。"""
+    if _is_win(resp):
+        return "win"
+    tag = {str(resp.get("code") or ""), str(resp.get("status") or "")}
+    if "OPPORTUNITY" in tag:
+        return "again"          # 抽中一次「再抽一次」的机会
+    if "NOT_WON" in tag:
+        return "lose"
+    return "error"
+
+
 def _record_prize(account: str, resp: dict) -> str:
     name = _prize_name(resp)
-    if not name or str(resp.get("code")) != "SUCCESS":
+    if not name or not _is_win(resp):
         return ""
-    record_award(account, AWARD_SOURCE, name)
+    record_award(account, AWARD_SOURCE, name, allow_dup=True)
     return name
 
 
@@ -133,6 +158,9 @@ def run(cfg: Config, *, dry_run: bool = False, max_draws: int = 5) -> dict:
         "can_play": can_play(first), "draws": 0, "prizes": [],
     }
     log.info("机会状态：%s %s", first.get("code"), first.get("msg") or "")
+    if str(first.get("code") or first.get("status") or "") == "CAN_DO_TASK":
+        # 任务栏抓包里是空的，做任务要真人操作，脚本不代办
+        log.info("要先做任务才有机会，脚本不代为操作")
     if dry_run or not out["can_play"]:
         return out
 
@@ -140,14 +168,17 @@ def run(cfg: Config, *, dry_run: bool = False, max_draws: int = 5) -> dict:
     for _ in range(max(0, max_draws)):
         got = draw(s, referer)
         out["draws"] += 1
-        if str(got.get("code")) == "SUCCESS":
+        kind = _outcome(got)
+        if kind == "win":
             prize = _record_prize(account, got)
             if prize:
                 out["prizes"].append(prize)
                 log.info("中奖：%s", prize)
             else:
                 log.info("抽中但没解析到奖品名")
-        elif str(got.get("code")) == "NOT_WON":
+        elif kind == "again":
+            log.info("抽中一次参与机会，继续")
+        elif kind == "lose":
             log.info("未中奖")
         else:
             log.warning("抽奖返回异常：%s %s", got.get("code"), got.get("msg") or "")
@@ -160,9 +191,6 @@ def run(cfg: Config, *, dry_run: bool = False, max_draws: int = 5) -> dict:
 
 
 def main() -> int:
-    from features import blocked
-    if blocked("flipcard"):
-        return 0
     ap = argparse.ArgumentParser(description="漳州专属·山海漳州翻卡抽奖")
     ap.add_argument("--config", default="config.json", help="配置文件（需 app_token / 手机号）")
     ap.add_argument("--dry-run", action="store_true", help="只查是否有机会")

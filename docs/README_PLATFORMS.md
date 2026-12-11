@@ -180,7 +180,6 @@ CMCC_ENABLE_WIP='*' python run_all.py           # 全部开启（仅开发者使
 | `coc` | 周三充值日 7 日打卡 |
 | `qqt` | 全球通 |
 | `satisfaction` | 满意度 |
-| `flipcard` | 漳州翻卡 |
 
 控制台里这些入口统一标「开发中」并锁定，避免误点；判定逻辑与 `run_all.py` 共用
 `features.py`，不存在两套名单。

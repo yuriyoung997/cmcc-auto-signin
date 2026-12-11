@@ -153,8 +153,8 @@ ACTIVITIES = {
     "luck": {"name": "优惠专区抽奖", "provinces": FUJIAN},
     "xxl": {"name": "一起消消乐", "provinces": FUJIAN},
     "xunbao": {"name": "环闽寻宝记", "provinces": FUJIAN},
-    # 地市专属
-    "zhangzhou": {"name": "山海漳州翻卡", "cities": frozenset({"0596"})},
+    # 地市专属（ends：活动最后一天，过了 run_all 就不再跑这个平台）
+    "zhangzhou": {"name": "山海漳州翻卡", "cities": frozenset({"0596"}), "ends": "2026-12-31"},
 }
 
 
@@ -204,6 +204,31 @@ def gate(activity_id: str, cfg: Any) -> tuple[bool, str]:
     if ok:
         return True, label(p, c)
     return False, f"该号属于{label(p, c)}，活动限{want}，跳过"
+
+
+def auto_gate(activity_id: str, cfg: Any) -> tuple[bool, str]:
+    """自动运行（run_all）用的门槛：和 gate 一样，只是**地市活动不给没识别的号盲试**。
+
+    全国 / 全省活动没识别照跑（绝大多数号都能参加）；地市活动面向的号很少，
+    没识别的号挨个去换票只会白白请求，所以等抓包识别出地区后再自动加入。
+    手动单独跑脚本仍按 gate 照常尝试。
+    """
+    ok, why = gate(activity_id, cfg)
+    act = ACTIVITIES.get(activity_id) or {}
+    if ok and act.get("cities") and applies(activity_id, *of_config(cfg)) is None:
+        return False, (f"未识别该号的地区，地市活动（限{scope_label(activity_id)}）自动运行时不盲试；"
+                       "导入一次该号的抓包识别出地区后自动加入")
+    return ok, why
+
+
+def ended(activity_id: str, today: Any = None) -> bool:
+    """活动登记了结束日期（ends，含当天）且已经过了。没登记结束日期的永远 False。"""
+    end = str((ACTIVITIES.get(activity_id) or {}).get("ends") or "")
+    if not end:
+        return False
+    import datetime as _dt
+    day = today or _dt.date.today()
+    return day.isoformat() > end
 
 
 def regional_for(prov: str, city: str) -> list[str]:

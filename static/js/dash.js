@@ -8,7 +8,7 @@ import {
 // 兜底口径：后端 state.wip_features（[{id,name,scripts,platforms,enabled}]）已接入，
 // 有后端数据就以后端为准；WIP_IDS / WIP_NAMES 只在后端没给（例如旧版本）时兜底。
 // id 与后端 state.wip_features 的取值保持一致。
-export const WIP_IDS=['coclucky','cut','fjclock','coc','qqt','satisfaction','zhangzhou'];
+export const WIP_IDS=['coclucky','cut','fjclock','coc','qqt','satisfaction'];
 const WIP_NAMES={
   coclucky:'幸运三日签',
   cut:'福建砍价',
@@ -16,7 +16,6 @@ const WIP_NAMES={
   coc:'周三充值日 7 日打卡（COC）',
   qqt:'全球通',
   satisfaction:'满意度',
-  zhangzhou:'漳州翻卡',
 };
 const WIP_NOTE='脚本已写但接口还没跑通，现在不能执行、不能注册定时任务、不能一键配置；跑通后会在这里直接放开。';
 

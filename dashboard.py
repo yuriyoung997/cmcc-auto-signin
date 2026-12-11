@@ -827,10 +827,9 @@ def _act_refresh_status(body, accts):
 def _act_run_all(body, accts):
     import features
     plat = body.get("platform", "all")
-    feature = "flipcard" if plat == "zhangzhou" else plat
-    if features.is_wip(feature) and not features.is_enabled(feature):
+    if features.is_wip(plat) and not features.is_enabled(plat):
         return {"ok": False, "err": "该功能开发中，请通过 CMCC_ENABLE_WIP 启用"}
-    if plat in ("satisfaction", "zhangzhou"):
+    if plat == "satisfaction":
         return {"ok": False, "err": "该功能尚未接入平台批量运行入口"}
     cmd = py("run_all.py", "--platform", plat)
     if body.get("dry"):
@@ -1562,7 +1561,7 @@ def build_state():
         g["plats"][a["plat"]] = item
     mail = _cached_json(_data_dir() / "mail_settings.json", {}, copy=False) or {}   # 只读一次
     return {
-        "wip_features": [{"id": "zhangzhou" if key == "flipcard" else key, **features.WIP_FEATURES[key], "enabled": features.is_enabled(key)} for key in ("coclucky", "cut", "fjclock", "coc", "qqt", "satisfaction", "flipcard")],
+        "wip_features": [{"id": key, **features.WIP_FEATURES[key], "enabled": features.is_enabled(key)} for key in ("coclucky", "cut", "fjclock", "coc", "qqt", "satisfaction")],
         "version": VERSION,
         "accounts": list(phones.values()),
         "raw_accounts": enriched,

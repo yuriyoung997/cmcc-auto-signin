@@ -88,6 +88,7 @@ _CREDENTIAL_SUCCESS = {
     "cmcc_sign.py": r"活动会话建立成功",
     "cmcc_wed.py": r"活动会话建立成功",
     "cmcc_seckill.py": r"活动会话建立成功",
+    "cmcc_zhangzhou.py": r"活动会话建立成功",
     "cmcc_luck.py": r"(?m)^  账号 .*   剩余次数 ",
     "cmcc_xunbao.py": r"(?m)^  进度：第 ",
     "cmcc_xiaoxiaole.py": r"(?m)^  当前真实关卡:",
@@ -412,6 +413,15 @@ PLATFORMS = {
         "script": script_path("cmcc_fj_clock.py"),
         "id_field": "phone",
     },
+    "zhangzhou": {
+        # 漳州专属·山海漳州翻卡：与 qwhd 共用 configs/ 和 app_token（换 qwhdhub 会话）。
+        # 进 all，但只挑已识别为漳州（0596）的号；活动过了结束日期整个平台不跑
+        # （见 region.ACTIVITIES）。排在 qwhd 后面，票失效的号已被 qwhd 标记、不会重复请求。
+        "name": "漳州专属·山海漳州翻卡 (wx.10086.cn)",
+        "dir": BASE / "configs",
+        "script": script_path("cmcc_zhangzhou.py"),
+        "id_field": "phone",
+    },
 }
 
 MAX_WORKERS = 4
@@ -434,7 +444,8 @@ def select_region_confs(key: str, confs) -> tuple[list, list]:
     """按账号地区挑出能参加这个活动的账号，返回 (要跑的, 跳过说明)。
 
     活动面向哪里登记在 region.ACTIVITIES：全国活动全收；地区活动只收对得上的号；
-    地区还没识别的号照跑（交给服务端判），不因为没识别就拦掉。
+    地区还没识别的号：全国 / 全省活动照跑（交给服务端判）；地市活动不盲试，
+    等抓包识别出地区再自动加入（region.auto_gate）。
     """
     known = None
     keep, skipped = [], []
@@ -448,7 +459,7 @@ def select_region_confs(key: str, confs) -> tuple[list, list]:
                 known = _known_regions()
             prov, city = known.get(str(cfg["phone"]), ("", ""))
             cfg = {**cfg, "province_code": prov, "city_code": city}
-        ok, why = region.gate(key, cfg)
+        ok, why = region.auto_gate(key, cfg)
         if ok:
             keep.append(c)
         else:
@@ -1005,7 +1016,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--platform", choices=["qwhd", "bass", "doumi", "qqt", "coc", "coclucky",
-                                          "cut", "fjclock", "all", "none"],
+                                          "cut", "fjclock", "zhangzhou", "all", "none"],
                     default="all")
     ap.add_argument("--doumi", action="store_true",
                     help="顺带跑移动爱购 AI豆苗养成记（与 qwhd 共用 configs/，默认不进 all）")
@@ -1074,7 +1085,7 @@ def main():
     # 的 --login-only 被丢掉，保活任务变成了每 90 分钟真签到一次。
     extra_map = {"qwhd": [], "bass": args.extra.split() if args.extra else [],
                  "doumi": [], "qqt": [], "coc": [], "coclucky": ["--lucky3"],
-                 "cut": [], "fjclock": []}
+                 "cut": [], "fjclock": [], "zhangzhou": []}
     feed_args = []
     # 策略读一次就够：bass 段落是喂养/任务这类子项，luck / xunbao 这些是顶层开关。
     # 早先全从 policy["bass"] 里取，顶层开关永远是 None → 一律走默认 True，
@@ -1208,7 +1219,9 @@ def main():
         print(f"[app-keepalive] {time.strftime('%H:%M:%S')} 完成 {ok}/{total} 个账号")
         return 0
 
-    keys = ["qwhd", "bass"] if args.platform == "all" else (
+    # 地市活动跟着 all 一起跑：每个号按地区自己挑（select_region_confs），
+    # 对不上的号不起子进程。
+    keys = ["qwhd", "bass", "zhangzhou"] if args.platform == "all" else (
         [] if args.platform == "none" else [args.platform])
     # 豆苗默认不进 all：它和 qwhd 共用 configs/，每次签到都跑会重复请求。
     # 用 --doumi 显式带上，或 --platform doumi 单独跑。
@@ -1236,6 +1249,9 @@ def main():
         if blocked(key):
             continue
         p = PLATFORMS[key]
+        if region.ended(key):
+            print(f"[{p['name']}] 活动已结束（{region.ACTIVITIES[key]['ends']}），跳过")
+            continue
         d = p["dir"]
         if not d.exists():
             print(f"[{p['name']}] 目录不存在：{d}")
@@ -1310,7 +1326,7 @@ def main():
     if not results:
         print("\n没有任何账号被执行。")
         # 显式只跑全球通/COC/砍价/打卡、但还没有符合条件的账号时，这是正常跳过而不是失败
-        return 0 if keys in (["qqt"], ["coc"], ["coclucky"], ["cut"], ["fjclock"]) else 1
+        return 0 if keys in (["qqt"], ["coc"], ["coclucky"], ["cut"], ["fjclock"], ["zhangzhou"]) else 1
 
     print("\n" + "=" * 66)
     print(" 汇总")

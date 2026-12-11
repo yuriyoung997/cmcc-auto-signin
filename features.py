@@ -9,7 +9,6 @@ WIP_FEATURES = {
     "coc": {"name": "周三充值日 7 日打卡", "scripts": ["cmcc_coc.py"], "platforms": ["coc"]},
     "qqt": {"name": "全球通", "scripts": ["cmcc_qqt.py"], "platforms": ["qqt"]},
     "satisfaction": {"name": "满意度", "scripts": ["cmcc_satisfaction.py"], "platforms": []},
-    "flipcard": {"name": "漳州翻卡", "scripts": ["cmcc_flipcard.py", "cmcc_zhangzhou.py"], "platforms": []},
 }
 
 def is_wip(feature_id):
