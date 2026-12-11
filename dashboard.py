@@ -431,7 +431,7 @@ def scan_accounts():
         if not a["province_code"] and src:
             a.update({k: src[k] for k in ("province_code", "city_code", "region")})
         # 该号能参加的地区活动（按 region.ACTIVITIES 登记表匹配；全国活动不列）
-        a["regional_activities"] = [region.ACTIVITIES[x]["name"] for x in
+        a["regional_activities"] = [region.activity(x)["name"] for x in
                                     region.regional_for(a["province_code"], a["city_code"])]
     return out
 

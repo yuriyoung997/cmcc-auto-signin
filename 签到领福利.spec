@@ -5,7 +5,9 @@ from PyInstaller.utils.hooks import collect_all
 
 datas = [('static', 'static')]
 binaries = []
-hiddenimports = ['stats_store', 'task_runner', 'cmcc_platform.filelock']
+hiddenimports = ['stats_store', 'task_runner', 'cmcc_platform.filelock',
+                 # 策略包验签（strategy.py 是散放脚本，打包分析看不到它的依赖）
+                 'cryptography.hazmat.primitives.asymmetric.ed25519']
 tmp_ret = collect_all('webview')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 

@@ -130,6 +130,8 @@ def from_login_data(data: Any) -> tuple[str, str]:
 # ---------------------------------------------------------------- 活动适用地区登记表
 #
 # 每个活动登记它面向哪里：provinces / cities 都为空 = 全国。
+# 这里是内置默认值；发布后要改地区、开关（enabled）、起止日期（starts / ends），
+# 发一个签名的策略包就行（strategy.py），不用重新打 exe。
 # 以后接新的地市活动，只要在这里加一行（再写活动脚本本身），
 # run_all 按账号地区自动挑：地区对得上才跑，对不上就跳过并说明原因。
 # 账号地区还没识别时一律照跑（交给服务端判），不能因为没识别就把本地号拦掉。
@@ -158,9 +160,53 @@ ACTIVITIES = {
 }
 
 
+def activity(activity_id: str) -> dict:
+    """生效的登记：内置登记表 + 策略包的覆盖（没配公钥 / 没有包时就是内置的）。
+
+    没登记的活动返回空字典（当全国活动、一直开着处理），保证老功能照旧运行。
+    """
+    base = ACTIVITIES.get(activity_id)
+    if base is None:
+        return {}
+    try:
+        import strategy
+        return strategy.activity(activity_id, base)
+    except Exception:       # noqa: BLE001  策略包出任何问题都不能拖垮签到，退回内置
+        return dict(base)
+
+
+def _today(today: Any = None):
+    if today is not None:
+        return today
+    import strategy
+    return strategy.today_cn()
+
+
+def disabled(activity_id: str) -> bool:
+    """策略包把这个活动停用了（enabled=false）。"""
+    return activity(activity_id).get("enabled") is False
+
+
+def offline(activity_id: str, today: Any = None) -> str:
+    """活动今天开不开：开着返回空串，否则返回原因（策略包停用 / 还没开始 / 已结束）。
+
+    日期按北京时间，starts / ends 当天都算开着。只能「关」：开发中的功能
+    （features.py）是否放行仍由 CMCC_ENABLE_WIP 决定，包里 enabled=true 不会打开它。
+    """
+    act = activity(activity_id)
+    if disabled(activity_id):
+        return "活动已停用（策略包）"
+    day = _today(today)
+    if act.get("starts") and day.isoformat() < act["starts"]:
+        return f"活动 {act['starts']} 才开始"
+    if ended(activity_id, day):
+        return f"活动已结束（{act.get('ends')}）"
+    return ""
+
+
 def scope_label(activity_id: str) -> str:
     """活动面向的地区，如「全国」「福建」「福建·漳州」。"""
-    act = ACTIVITIES.get(activity_id) or {}
+    act = activity(activity_id)
     cities = sorted(act.get("cities") or ())
     if cities:
         return "、".join(label(_province_of_city(c), c) if _province_of_city(c) else c for c in cities)
@@ -175,7 +221,7 @@ def applies(activity_id: str, prov: str, city: str) -> bool | None:
 
     没登记的活动当全国活动处理，保证老功能照旧运行。
     """
-    act = ACTIVITIES.get(activity_id) or {}
+    act = activity(activity_id)
     cities = act.get("cities") or ()
     provs = act.get("provinces") or ()
     if cities:
@@ -195,7 +241,11 @@ def gate(activity_id: str, cfg: Any) -> tuple[bool, str]:
     · 对得上 → 跑，说明是账号地区；
     · 对不上 → 不跑（服务端也不会给机会，白白换一次票）；
     · 没识别 → 照跑，并提示导入抓包识别。
+    · 策略包把活动停用了 → 谁都不跑。开放日期由 run_all 在平台一级判断（offline），
+      手动单独跑脚本不拦日期。
     """
+    if disabled(activity_id):
+        return False, f"{activity(activity_id).get('name') or activity_id}已停用（策略包），跳过"
     p, c = of_config(cfg)
     ok = applies(activity_id, p, c)
     want = scope_label(activity_id)
@@ -214,7 +264,7 @@ def auto_gate(activity_id: str, cfg: Any) -> tuple[bool, str]:
     手动单独跑脚本仍按 gate 照常尝试。
     """
     ok, why = gate(activity_id, cfg)
-    act = ACTIVITIES.get(activity_id) or {}
+    act = activity(activity_id)
     if ok and act.get("cities") and applies(activity_id, *of_config(cfg)) is None:
         return False, (f"未识别该号的地区，地市活动（限{scope_label(activity_id)}）自动运行时不盲试；"
                        "导入一次该号的抓包识别出地区后自动加入")
@@ -222,20 +272,22 @@ def auto_gate(activity_id: str, cfg: Any) -> tuple[bool, str]:
 
 
 def ended(activity_id: str, today: Any = None) -> bool:
-    """活动登记了结束日期（ends，含当天）且已经过了。没登记结束日期的永远 False。"""
-    end = str((ACTIVITIES.get(activity_id) or {}).get("ends") or "")
+    """活动登记了结束日期（ends，含当天，北京时间）且已经过了。没登记结束日期的永远 False。
+
+    结束日期可被策略包改（延期 / 提前结束）。
+    """
+    end = str(activity(activity_id).get("ends") or "")
     if not end:
         return False
-    import datetime as _dt
-    day = today or _dt.date.today()
-    return day.isoformat() > end
+    return _today(today).isoformat() > end
 
 
 def regional_for(prov: str, city: str) -> list[str]:
     """该地区能参加的**非全国**活动 id（控制台展示用，也是以后自动匹配的入口）。"""
     out = []
-    for aid, act in ACTIVITIES.items():
-        if (act.get("provinces") or act.get("cities")) and applies(aid, prov, city):
+    for aid in ACTIVITIES:
+        act = activity(aid)
+        if (act.get("provinces") or act.get("cities")) and not disabled(aid) and applies(aid, prov, city):
             out.append(aid)
     return out
 

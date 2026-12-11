@@ -16,6 +16,10 @@ logs/
 # 抓包文件（含完整票据与手机号）
 *.har
 
+# 策略包签名私钥（tools/strategy_pack.py keygen 默认放在仓库外，这里再兜一层）
+*.pem
+*.key
+
 # Docker 部署用的 token secret（只在本机生成，绝不入库）
 secrets/
 

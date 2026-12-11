@@ -440,6 +440,14 @@ def _known_regions() -> dict:
     return out
 
 
+def _offline(key: str) -> bool:
+    """活动今天不开（策略包停用 / 不在开放日期）就打印原因并返回 True。"""
+    why = region.offline(key)
+    if why:
+        print(f"[{region.activity(key).get('name') or key}] {why}，跳过")
+    return bool(why)
+
+
 def select_region_confs(key: str, confs) -> tuple[list, list]:
     """按账号地区挑出能参加这个活动的账号，返回 (要跑的, 跳过说明)。
 
@@ -753,6 +761,8 @@ def run_xxl(dry_run: bool, times: int, auto_times: bool = False) -> list:
     关卡每次现读 indexInfo.gameLevel（写死关卡会让次数扣了、关卡不动）；
     策略里打开 tasks 时，先做金币任务并把金币换成体力再玩。
     """
+    if _offline("xxl"):
+        return []
     script = script_path("cmcc_xiaoxiaole.py")
     d = BASE / "configs_fj"
     results = []
@@ -827,6 +837,8 @@ def seckill_timeout(at: str = "") -> int:
 
 def run_seckill(dry_run: bool, at: str = "") -> list:
     """跑签到有礼「每周秒杀」：每个 configs 配置一个号，等到 12:00 自动抢。"""
+    if _offline("seckill"):
+        return []
     script = script_path("cmcc_seckill.py")
     d = BASE / "configs"
     results = []
@@ -862,6 +874,8 @@ def run_seckill(dry_run: bool, at: str = "") -> list:
 
 def run_voucher(dry_run: bool) -> list:
     """领券中心：按券的开放时间领未领过的免费券。"""
+    if _offline("voucher"):
+        return []
     script = script_path("cmcc_voucher.py")
     confs = account_configs(BASE / "configs")
     results = []
@@ -887,6 +901,8 @@ def run_voucher(dry_run: bool) -> list:
 
 def run_wed(dry_run: bool) -> list:
     """周三充值日：查询/完成拼图任务、抽奖并领取已集齐奖励。"""
+    if _offline("wed"):
+        return []
     from features import blocked
     if blocked("wed"):
         return []
@@ -919,6 +935,8 @@ def run_xunbao(dry_run: bool, tasks: bool = False,
 
     消消乐查该账号的当天状态，转盘查该账号在本轮的成功记录。
     """
+    if _offline("xunbao"):
+        return []
     confs = account_configs(PLATFORMS["bass"]["dir"])
     if not confs:
         print("环闽寻宝：没有福建账号，跳过。")
@@ -982,6 +1000,8 @@ def run_luck(dry_run: bool, tasks: bool = True) -> list:
     tasks=True 时先刷「加抽奖次数」的任务（4 个任务实测能换 2 次），
     再把次数抽完；False 就是老行为，只花已有次数。
     """
+    if _offline("luck"):
+        return []
     confs = account_configs(PLATFORMS["bass"]["dir"])
     if not confs:
         print("优惠专区抽奖：没有福建账号，跳过。")
@@ -1219,6 +1239,16 @@ def main():
         print(f"[app-keepalive] {time.strftime('%H:%M:%S')} 完成 {ok}/{total} 个账号")
         return 0
 
+    # 策略包：每几小时联网看一次有没有新的活动配置（签名不对、断网都继续用本地的）。
+    # 子脚本只读本地已验签的那份，所以要在起子进程之前做。
+    try:
+        import strategy
+        res = strategy.auto_refresh()
+        if res:
+            print(f"[策略包] {res['msg']}")
+    except Exception as e:  # noqa: BLE001  策略包出错不能耽误签到
+        print(f"[策略包] 检查失败，照旧用本地配置：{e}")
+
     # 地市活动跟着 all 一起跑：每个号按地区自己挑（select_region_confs），
     # 对不上的号不起子进程。
     keys = ["qwhd", "bass", "zhangzhou"] if args.platform == "all" else (
@@ -1249,8 +1279,9 @@ def main():
         if blocked(key):
             continue
         p = PLATFORMS[key]
-        if region.ended(key):
-            print(f"[{p['name']}] 活动已结束（{region.ACTIVITIES[key]['ends']}），跳过")
+        why = region.offline(key)     # 已结束 / 没开始 / 策略包停用
+        if why:
+            print(f"[{p['name']}] {why}，跳过")
             continue
         d = p["dir"]
         if not d.exists():

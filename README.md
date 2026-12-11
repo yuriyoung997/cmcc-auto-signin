@@ -522,6 +522,10 @@ python cmcc_xunbao.py --key 3239 --invite # 生成好友助力链接
 
 以后接新的地市活动，在表里加一行（有结束日期就填 `ends`）、再写活动脚本并在 `run_all.PLATFORMS` 登记即可。
 
+### 策略包（联网更新活动配置）
+
+活动的开关、起止日期、适用地区和少数登记过的参数（如漳州翻卡的活动页地址）可以发一个**签了名的策略包**来改，不用重新发 exe：程序每次运行 `run_all.py` 时（最多每 6 小时一次）去仓库拉 `strategy/pack.json`，验签通过才替换本地那份；拉不到、签名不对、版本比本地旧都继续用上次的，一份都没有就用内置登记表。包里只有数据，程序不执行包里的任何东西，全新逻辑的活动还是要发新版。生成密钥、签名和发布步骤见 [docs/strategy.md](docs/strategy.md)。
+
 ### 刷新 BASS
 
 抓包任意 `wap.fj.10086.cn` 请求的 `Authorization: Bearer <36位UUID>`，用 HAR 导入会自动按手机号归入 `configs_fj/<尾号>.json`（如 `3239.json`、`4167.json`）。这是**账号级 BASS 平台票，跨活动通用**——灵宠、环闽寻宝、周三充值、满意度2026 共用一个 Bearer，不必从某个活动单独抓。
@@ -622,6 +626,7 @@ python pull_token_phone.py --save     # Android Termux
 ├── cmcc_fj_clock.py        福建天天打卡（checkOpen → doClockIn → 回读，领未领取卡券）
 ├── har_import.py           从 HAR 提取 qwhdhub + BASS 凭证并写配置
 ├── region.py               号码地区识别（省份 / 地市）与活动适用地区登记表
+├── strategy.py             策略包：联网拉取、验签、覆盖活动登记表（tools/strategy_pack.py 签名发布）
 ├── mail_watch.py           邮箱收 HAR 附件并自动导入与补跑
 ├── dashboard.py            图形控制台后端（HTTP API + 任务调度）
 ├── static/                 控制台前端静态资源（打包时由 spec 的 datas 整体带上）

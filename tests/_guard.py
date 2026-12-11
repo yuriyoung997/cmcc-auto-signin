@@ -91,6 +91,9 @@ def _guard_json_write(write):
 sys.addaudithook(_audit)
 os.environ["CMCC_DASHBOARD_DATA"] = str(_DATA)
 os.environ["CMCC_NOTIFY_DRY"] = "1"
+# 策略包：测试永不联网，本地包放临时目录
+os.environ["CMCC_STRATEGY_OFFLINE"] = "1"
+os.environ["CMCC_STRATEGY_DIR"] = str(_DATA / "strategy")
 
 import common as _common
 

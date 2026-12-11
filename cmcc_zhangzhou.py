@@ -34,10 +34,12 @@ import argparse
 import logging
 import sys
 import time
+from urllib.parse import urlsplit
 
 import requests
 
 import region
+import strategy
 from cmcc_extra import ActConfig
 from cmcc_sign import Config, api_headers, exchange_session
 from common import emit_result, record_award, setup_utf8
@@ -58,6 +60,17 @@ P_COMPONENTS = "/activity/components"
 P_AGREED = "/agreement/haveAgreed"
 
 AWARD_SOURCE = "漳州专属·山海漳州抽奖"
+
+
+def flipcard_url() -> str:
+    """活动页地址：默认是上面这期，换期时发策略包改（strategy.PARAMS 限定只能是
+    wx.10086.cn/qwhdhub/flipcard/ 下的地址），不用重新发 exe。"""
+    return strategy.param("zhangzhou", "url", FLIPCARD_URL)
+
+
+def activity_id() -> str:
+    """从活动页地址里取 activityId（路径最后一段）。"""
+    return urlsplit(flipcard_url()).path.rstrip("/").rsplit("/", 1)[-1]
 
 
 class SessionExpired(RuntimeError):
@@ -137,7 +150,7 @@ def _record_prize(account: str, resp: dict) -> str:
 
 def open_session(cfg: Config) -> tuple:
     """用账号凭证换 qwhdhub 会话（与周三充值日同一套）。"""
-    return exchange_session(ActConfig(cfg, FLIPCARD_URL))
+    return exchange_session(ActConfig(cfg, flipcard_url()))
 
 
 def run(cfg: Config, *, dry_run: bool = False, max_draws: int = 5) -> dict:
@@ -145,7 +158,7 @@ def run(cfg: Config, *, dry_run: bool = False, max_draws: int = 5) -> dict:
     ok, why = region.gate("zhangzhou", cfg)
     if not ok:
         log.info("%s", why)
-        return {"plat": "zhangzhou_flipcard", "token": "skip", "activity_id": "1026091528",
+        return {"plat": "zhangzhou_flipcard", "token": "skip", "activity_id": activity_id(),
                 "dry_run": bool(dry_run), "can_play": False, "draws": 0, "prizes": [],
                 "skipped": why}
     if "未识别" in why:
@@ -154,7 +167,7 @@ def run(cfg: Config, *, dry_run: bool = False, max_draws: int = 5) -> dict:
     first = get_chance(s, referer)
     out = {
         "plat": "zhangzhou_flipcard", "token": "ok",
-        "activity_id": "1026091528", "dry_run": bool(dry_run),
+        "activity_id": activity_id(), "dry_run": bool(dry_run),
         "can_play": can_play(first), "draws": 0, "prizes": [],
     }
     log.info("机会状态：%s %s", first.get("code"), first.get("msg") or "")
