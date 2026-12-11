@@ -28,6 +28,10 @@ share/create 需要真实分享才能加次数，默认不调用。
   python cmcc_satisfaction.py --config configs/6415.json --dry-run
   python cmcc_satisfaction.py --config configs/6415.json
   python cmcc_satisfaction.py --har ProxyPin.har --dry-run     # 从 HAR 提取 bearer
+
+取票顺序：``--bearer`` / ``CMCC_SATISFACTION_BEARER`` > configs_fj 里同手机号
+的 ``bearer_token``（会话续期一直在刷） > 配置里的 ``satisfaction_bearer_token``
+（抓包静态副本，通常已失效） > HAR。
 """
 from __future__ import annotations
 
@@ -42,7 +46,8 @@ from pathlib import Path
 
 import requests
 
-from common import emit_result, load_json, record_award, setup_utf8
+from common import (BASE as DATA_DIR, account_configs, emit_result,
+                    load_json, record_award, setup_utf8)
 
 setup_utf8()
 
@@ -84,7 +89,13 @@ def make_session(bearer: str, *, referer: str = DEFAULT_REFERER) -> requests.Ses
 
 
 def api(s: requests.Session, path: str, *, body: dict | None = None) -> dict:
-    """调用一个 satisfaction 接口，返回 data 字典。非 0000 抛异常。"""
+    """调用一个 satisfaction 接口，返回 data 字典。非 0000 抛异常。
+
+    注意（2026-12-11 实测）：票据失效时 GET **不返 401**，而是静默按匿名
+    返回一份 ``hasScored=false / score=null`` 的空状态，跟「还没评价」长得
+    一模一样；真正的登录校验在 POST 上（HTTP 401 ``未登陆``）。所以判断
+    票据死活只能靠 POST，GET 只能用来读状态。
+    """
     url = BASE + path
     try:
         if body is None:
@@ -94,17 +105,21 @@ def api(s: requests.Session, path: str, *, body: dict | None = None) -> dict:
             payload.setdefault("appId", 0)
             payload.setdefault("timestamp", int(time.time() * 1000))
             r = s.post(url, json=payload, timeout=25)
-        r.raise_for_status()
-        j = r.json()
     except Exception as e:
         raise RuntimeError(f"{path} 请求失败：{e}") from None
+    try:
+        j = r.json()
+    except Exception:
+        j = {}
     if not isinstance(j, dict):
-        raise RuntimeError(f"{path} 响应不是对象")
-    if str(j.get("code")) == "401" or any(
-            k in str(j.get("msg") or "") for k in ("登录", "过期", "失效")):
-        raise SatisfactionExpired(f"{path} 凭证失效：{j.get('msg')}")
+        j = {}
+    msg = str(j.get("msg") or "")
+    if r.status_code == 401 or str(j.get("code")) == "401" or any(
+            k in msg for k in ("登录", "登陆", "过期", "失效")):
+        raise SatisfactionExpired(
+            f"{path} 凭证失效：{msg or f'HTTP {r.status_code}'}")
     if str(j.get("code")) != "0000":
-        raise RuntimeError(f"{path} 失败：{j.get('code')} {j.get('msg') or ''}".strip())
+        raise RuntimeError(f"{path} 失败：{j.get('code')} {msg}".strip())
     d = j.get("data")
     return d if isinstance(d, dict) else {}
 
@@ -136,6 +151,29 @@ def do_lottery(s: requests.Session) -> dict:
 
 def create_share(s: requests.Session) -> dict:
     return api(s, P_SHARE)
+
+
+def live_bass_bearer(cfg: dict) -> str:
+    """按手机号去 configs_fj 里找当前有效的 BASS Bearer。
+
+    configs/<号>.json 里的 ``satisfaction_bearer_token`` 是抓包那一刻的静态
+    副本，没有任何东西给它续期；configs_fj 里的 ``bearer_token`` 由会话续期
+    一直在刷。2026-12-11 实测：四张 satisfaction 票 POST 全回 401 未登陆，
+    换成同号的 configs_fj 票立刻 0000，所以默认优先用后者。
+
+    只按手机号匹配，不猜文件名（账号改名后 key 未必与 configs_fj 一致）。
+    """
+    phone = str((cfg or {}).get("phone") or "").strip()
+    if not phone:
+        return ""
+    for p in account_configs(DATA_DIR / "configs_fj"):
+        c = load_json(p, {}) or {}
+        if str(c.get("phone") or "").strip() != phone:
+            continue
+        tok = str(c.get("bearer_token") or "").strip()
+        if tok:
+            return tok
+    return ""
 
 
 def har_bearer(path) -> str:
@@ -239,14 +277,20 @@ def main() -> int:
     if not isinstance(cfg, dict):
         cfg = {}
     har = har_bearer(args.har) if args.har else ""
-    bearer = str(args.bearer or os.environ.get("CMCC_SATISFACTION_BEARER")
-                 or cfg.get("satisfaction_bearer_token") or har or "").strip()
+    explicit = str(args.bearer or os.environ.get("CMCC_SATISFACTION_BEARER")
+                   or "").strip()
+    # 顺序：命令行/环境变量 > configs_fj 的活票 > 配置里的抓包静态票 > HAR。
+    bearer = (explicit or live_bass_bearer(cfg)
+              or str(cfg.get("satisfaction_bearer_token") or "").strip() or har)
     try:
         res = run(cfg, bearer=bearer, dry_run=args.dry_run,
                   max_draws=max(0, args.max_draws))
     except Exception as e:
         if args.debug:
             log.exception("执行失败")
+        elif isinstance(e, SatisfactionExpired):
+            log.error("执行失败：%s（换 configs_fj/%s 的 bearer_token 或重新抓包）",
+                      e, Path(args.config).stem)
         else:
             log.error("执行失败：%s", e)
         emit_result({"plat": "satisfaction2026", "token": "error",

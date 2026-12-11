@@ -22,8 +22,9 @@ class ApiTest(unittest.TestCase):
     def setUp(self):
         self.s = mock.Mock()
 
-    def _resp(self, payload):
+    def _resp(self, payload, status=200):
         r = mock.Mock()
+        r.status_code = status
         r.json.return_value = payload
         r.raise_for_status.return_value = None
         return r
@@ -48,6 +49,14 @@ class ApiTest(unittest.TestCase):
         with self.assertRaises(Z.SatisfactionExpired):
             Z.get_score_info(self.s)
 
+    def test_http_401_becomes_expired(self):
+        # 票死了时 POST 返的是 HTTP 401 + {"code":"401","msg":"未登陆"}
+        # （msg 里没有「登录」两字，只能靠状态码/字段判断）
+        self.s.post.return_value = self._resp({"code": "401", "msg": "未登陆"},
+                                               status=401)
+        with self.assertRaises(Z.SatisfactionExpired):
+            Z.submit_score(self.s)
+
 
 class HarBearerTest(unittest.TestCase):
     def test_extract_only_bearer_from_satisfaction(self):
@@ -63,6 +72,27 @@ class HarBearerTest(unittest.TestCase):
             p = Path(td) / "x.har"
             p.write_text(json.dumps(har), encoding="utf-8")
             self.assertEqual(Z.har_bearer(p), "83e7c922-1d4b-46b3-92e6-89843aa2e776")
+
+
+class LiveBearerTest(unittest.TestCase):
+    def test_picks_fj_token_by_phone(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td) / "configs_fj"
+            d.mkdir()
+            (d / "a.json").write_text(json.dumps(
+                {"phone": "13900005678", "bearer_token": "tok-other"}),
+                encoding="utf-8")
+            (d / "b.json").write_text(json.dumps(
+                {"phone": "13800008000", "bearer_token": "tok-mine"}),
+                encoding="utf-8")
+            (d / "_device.json").write_text(json.dumps(
+                {"phone": "13800008000", "bearer_token": "tok-meta"}),
+                encoding="utf-8")
+            with mock.patch.object(Z, "DATA_DIR", Path(td)):
+                self.assertEqual(Z.live_bass_bearer({"phone": "13800008000"}),
+                                 "tok-mine")
+                self.assertEqual(Z.live_bass_bearer({"phone": "13800138000"}), "")
+                self.assertEqual(Z.live_bass_bearer({}), "")
 
 
 class RunTest(unittest.TestCase):
