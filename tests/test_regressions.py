@@ -158,6 +158,8 @@ class TestRunAllRouting(unittest.TestCase):
             platforms = {k: dict(v) for k, v in run_all.PLATFORMS.items()}
             platforms["qwhd"]["dir"] = _fake_config_dir(tmp, "configs")
             platforms["bass"]["dir"] = _fake_config_dir(tmp, "configs_fj")
+            # 漳州翻卡也读 configs/，不隔离就会拿到本机真实账号（地区已识别 → 多出命令）
+            platforms["zhangzhou"]["dir"] = _fake_config_dir(tmp, "configs_zz")
             with contextlib.ExitStack() as stack:
                 stack.enter_context(mock.patch.object(run_all, "PLATFORMS", platforms))
                 stack.enter_context(mock.patch.object(run_all.subprocess, "run", fake))
@@ -1814,6 +1816,8 @@ class TestExtendedActivitiesWiring(unittest.TestCase):
             platforms = {k: dict(v) for k, v in run_all.PLATFORMS.items()}
             platforms["qwhd"]["dir"] = _fake_config_dir(tmp, "configs")
             platforms["bass"]["dir"] = _fake_config_dir(tmp, "configs_fj")
+            # 漳州翻卡也读 configs/，不隔离就会拿到本机真实账号（地区已识别 → 多出命令）
+            platforms["zhangzhou"]["dir"] = _fake_config_dir(tmp, "configs_zz")
             with mock.patch.object(run_all, "PLATFORMS", platforms), \
                  mock.patch.object(run_all.subprocess, "run", fake), \
                  mock.patch.object(sys, "argv", ["run_all.py", "--games-only"]), \
@@ -1835,6 +1839,8 @@ class TestExtendedActivitiesWiring(unittest.TestCase):
             platforms = {k: dict(v) for k, v in run_all.PLATFORMS.items()}
             platforms["qwhd"]["dir"] = _fake_config_dir(tmp, "configs")
             platforms["bass"]["dir"] = _fake_config_dir(tmp, "configs_fj")
+            # 漳州翻卡也读 configs/，不隔离就会拿到本机真实账号（地区已识别 → 多出命令）
+            platforms["zhangzhou"]["dir"] = _fake_config_dir(tmp, "configs_zz")
             with mock.patch.object(run_all, "PLATFORMS", platforms), \
                  mock.patch.object(run_all.subprocess, "run", fake), \
                  mock.patch.object(sys, "argv", ["run_all.py", "--games-only"]), \
