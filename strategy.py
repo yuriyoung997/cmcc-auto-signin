@@ -35,7 +35,9 @@ from urllib.parse import urlsplit
 # key_id -> Ed25519 公钥（原始 32 字节的 base64）。
 # 用 `python tools/strategy_pack.py keygen --install` 生成并写进来；私钥绝不进仓库。
 # 换钥匙时先把新公钥加进来发一版 exe，等大家都升级了再删旧的。
-PUBLIC_KEYS: dict[str, str] = {}
+PUBLIC_KEYS: dict[str, str] = {
+    "bdd0473db60b": "JE9PMSDH/iQZ43pGkgP77PSeDXrgmBimLav0Ai9NoUo=",
+}
 
 # 按顺序尝试；镜像返回的包同样要验签，所以镜像不可信也没关系。
 PACK_URLS = (
