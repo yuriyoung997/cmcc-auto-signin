@@ -605,36 +605,46 @@ def run_video_day(s: requests.Session, referer: str, dry_run: bool,
     return f"视频任务 {detail}{add}"
 
 
+def _run_one_game(cfg, act, dry_run: bool, counter, lines: list) -> None:
+    """跑单个拓展活动，结果追加到 lines。"""
+    s, referer = exchange_session(ActConfig(cfg, act["entry"]))
+    log.info("[%s] 会话建立成功", act["name"])
+
+    if act["sign"]:
+        do_method, do_path, do_body, q_method, q_path = act["sign"]
+        st = api_call(s, referer, q_method, q_path, {} if q_method == "POST" else None)
+        data = st.get("data") or {}
+        if act["signed"](data):
+            lines.append(f"{act['name']}: 今日已打卡")
+        elif dry_run:
+            lines.append(f"{act['name']}: [dry-run] 今日未打卡")
+        else:
+            r = api_call(s, referer, do_method, do_path, do_body)
+            ok = r.get("code") == "SUCCESS" or "已签" in (r.get("msg") or "")
+            lines.append(f"{act['name']}: 打卡{'成功' if ok else '失败 ' + str(r.get('msg'))}")
+
+    if act.get("task_component"):
+        lines.append(f"{act['name']} {run_diy_tasks(s, referer, act['task_component'], dry_run, counter)}")
+    if act.get("video_day"):
+        # 放在抽奖之前：视频任务 +1 次，周日抽奖能立刻用上
+        lines.append(f"{act['name']} {run_video_day(s, referer, dry_run, counter)}")
+    if act.get("lottery"):
+        lot_txt, _won = run_lottery(s, referer, act["lottery"], dry_run,
+                                    account=getattr(cfg, "phone", "") or "")
+        lines.append(f"{act['name']} {lot_txt}")
+
+
 def run_games(cfg, dry_run: bool, counter: dict | None = None) -> list[str]:
     """跑三个拓展活动：换票 → 打卡 → 代币任务 → 抽奖。返回结果行。
 
     counter 可选：代币任务 + 视频任务的真实完成数累加到 counter["done"]。"""
     lines = []
-    for key, act in ACTS.items():
-        s, referer = exchange_session(ActConfig(cfg, act["entry"]))
-        log.info("[%s] 会话建立成功", act["name"])
-
-        if act["sign"]:
-            do_method, do_path, do_body, q_method, q_path = act["sign"]
-            st = api_call(s, referer, q_method, q_path, {} if q_method == "POST" else None)
-            data = st.get("data") or {}
-            if act["signed"](data):
-                lines.append(f"{act['name']}: 今日已打卡")
-            elif dry_run:
-                lines.append(f"{act['name']}: [dry-run] 今日未打卡")
-            else:
-                r = api_call(s, referer, do_method, do_path, do_body)
-                ok = r.get("code") == "SUCCESS" or "已签" in (r.get("msg") or "")
-                lines.append(f"{act['name']}: 打卡{'成功' if ok else '失败 ' + str(r.get('msg'))}")
-
-        if act.get("task_component"):
-            lines.append(f"{act['name']} {run_diy_tasks(s, referer, act['task_component'], dry_run, counter)}")
-        if act.get("video_day"):
-            # 放在抽奖之前：视频任务 +1 次，周日抽奖能立刻用上
-            lines.append(f"{act['name']} {run_video_day(s, referer, dry_run, counter)}")
-        if act.get("lottery"):
-            lot_txt, _won = run_lottery(s, referer, act["lottery"], dry_run,
-                                        account=getattr(cfg, "phone", "") or "")
-            lines.append(f"{act['name']} {lot_txt}")
+    for act in ACTS.values():
+        # 单个活动出错只记一行，不影响已完成的结果和后面的活动
+        try:
+            _run_one_game(cfg, act, dry_run, counter, lines)
+        except Exception as e:
+            log.warning("[%s] 失败: %s", act["name"], e)
+            lines.append(f"{act['name']}: 失败 {e}")
         time.sleep(random.uniform(1.5, 4))
     return lines

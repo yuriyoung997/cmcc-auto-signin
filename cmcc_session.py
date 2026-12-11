@@ -23,13 +23,14 @@ import random
 import re
 import ssl
 import time
-from pathlib import Path
 from typing import Any, Mapping
 
 import requests
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.padding import PKCS7
 from requests.adapters import HTTPAdapter
+
+from cmcc_platform.paths import data_dir
 
 REFRESH_URL = "https://client.app.coc.10086.cn/biz-orange/DN/refreshSession"
 REFRESH_PATH = "/biz-orange/DN/refreshSession"
@@ -41,7 +42,8 @@ RESPONSE_IV = b"1234567890123456"
 XS_SALT = "Leadeon/SecurityOrganization"
 
 XK_RE = re.compile(r"^[0-9a-f]{72}$")
-DEVICE_FILE = Path(__file__).resolve().parent / "configs" / "_device.json"
+# 与 har_import 写入的位置一致：走数据目录（CMCC_DATA_DIR / macOS / Linux 与代码目录不同）
+DEVICE_FILE = data_dir() / "configs" / "_device.json"
 # refreshSession body 里的设备指纹字段（实测：清空 imei/cid/ctid/ak 会被网关拒绝）
 DEVICE_KEYS = ("sn", "imei", "cid", "ctid", "ak", "t", "sp", "sb", "sv", "nt", "en", "xc")
 DEVICE_REQUIRED = ("sn", "imei", "cid", "ctid", "ak", "t")

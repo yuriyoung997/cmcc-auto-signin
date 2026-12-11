@@ -539,6 +539,8 @@ def _same_phone(phone, observed):
 
 
 def _import_national(parsed, report):
+    """导入全国签到票据，返回实测登录成功并已写入的账号数。"""
+    verified = 0
     for phone, entry in sorted(parsed["qwhd"].items()):
         if "XXXX" in phone:
             phone = _match_existing_phone(phone)
@@ -573,6 +575,8 @@ def _import_national(parsed, report):
             continue
         report.append(f"✓ 全国 {path.stem}：实测登录成功，已更新配置")
         _mark_verified(path.stem, "token_qwhd", report)
+        verified += 1
+    return verified
 
 
 def _import_voucher(parsed, report):
@@ -869,8 +873,12 @@ def apply(text, key=None, source_path=None):
         return _finish_with_source(["✗ 项目配置目录不可写"], source_path, False)
 
     report = []
-    _save_device_profile(p.get("device"), report)
-    _import_national(p, report)
+    # 设备指纹只在全国 App 票据实测登录成功后才落盘：过期或别人的 HAR
+    # 不能覆盖共享的 _device.json，否则会话续期会突然失败。
+    if _import_national(p, report):
+        _save_device_profile(p.get("device"), report)
+    elif p.get("device"):
+        report.append("设备指纹未更新：同一份 HAR 里没有实测成功的全国票据")
     _import_bass(p, key, report)
     _import_voucher(p, report)
     before_qqt = len(report)
