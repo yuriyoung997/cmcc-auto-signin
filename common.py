@@ -39,7 +39,7 @@ def app_base() -> Path:
 BASE = app_base()
 
 # 程序版本号。发版时与 git tag（v1.x）保持一致；控制台据此对比 GitHub 最新 Release。
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 
 # 移动端 UA，部分接口会对桌面 UA 直接返回异常
 UA_MOBILE = ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) "
@@ -438,7 +438,7 @@ def is_paid_pack(text, size_mb=None) -> bool:
         return False
     try:
         price = float(m.group(1))
-    except ValueError:
+    except Exception:
         return False
     if price <= 0:
         return False
@@ -470,7 +470,7 @@ def parse_fee_yuan(text) -> float:
     v = m.group(2) or m.group(1)
     try:
         return round(float(v), 2)
-    except ValueError:
+    except Exception:
         return 0.0
 
 
@@ -513,7 +513,9 @@ def classify_award(name) -> dict:
             # 话费型手气红包：不算「到手可用」，也不进台账明细（流量型照常算）
             # 「加赠券」是充值时额外送的，不是到手可用的话费，和话费手气红包一样不显示
             # 付费流量包（3元5G日包）：要花钱才有，不算到手也不显示
-            "ignored": paid or (kind == "fee" and (REDPACKET_WORD in t or "加赠" in t))}
+            # 「(需激活)」：还要到活动页激活，激活前的券不算到手，避免与激活后的券重复计数
+            "ignored": (paid or "需激活" in t
+                        or (kind == "fee" and (REDPACKET_WORD in t or "加赠" in t)))}
 
 
 def record_award(account, source, name, url="", size_mb=None, kind=None,
@@ -767,7 +769,7 @@ def load_config(path, required=(), template="config.example.json"):
         sys.exit(1)
     try:
         cfg = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
+    except Exception as e:
         print(f"配置文件解析失败：{path}\n  {e}")
         sys.exit(1)
     missing = [k for k in required if not cfg.get(k)]
@@ -1253,7 +1255,7 @@ class RotatingLog:
             try:
                 day = f.name[len(stem) + 1:].rsplit(".", 1)[0]
                 age = (today - date.fromisoformat(day)).days
-            except ValueError as e:
+            except Exception as e:
                 _swallow("log.archive.date", e)
                 continue
             if age >= self.keep:
@@ -1341,7 +1343,8 @@ def parse_result(text):
         if line.startswith(RESULT_MARK):
             try:
                 obj = json.loads(line[len(RESULT_MARK):])
-            except ValueError:
+            except Exception:
+                # 过深嵌套也视为无效结果，JSON 解码器会抛 RecursionError。
                 return None
             return obj if isinstance(obj, dict) else None
     return None
