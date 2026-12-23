@@ -100,12 +100,18 @@ python run_all.py --games-only                                   # 全部账号
 
 1. **HAR 导入**（通用）：抓包找 `appTokenLogin` 请求，body 里的 `token` 就是 `app_token`；
    手机号在 `userCheckId` 字段（十六进制编码的十进制号码），由 `har_import.py` 自动反解归位。
-2. **手机一键登录**（只适用 BASS）：见 [bass.md](bass.md) 的 Termux 方案，
+2. **手机短信验证码登录**（2026-12-23 起）：`cmcc_sms_login.py` 走 App 原生 LN 链路
+   （`client.app.coc.10086.cn` 的 `sendMsgLoginNew` → `uamthreenetworklogin/login`，
+   不是旧的 `login.10086.cn` H5），登录成功拿新的 `app_token`，并在新鲜窗口内一并换出
+   福建 BASS Bearer（见 [bass.md](bass.md)）。要求账号配置已有 `device` 与 `xk`（先 HAR 导入一次）；
+   登录是**真登录**，同设备多号可能互踢。控制台工作台抽屉与 `python cmcc_sms_login.py` 都可用。
+3. **手机一键登录**（只适用 BASS）：见 [bass.md](bass.md) 的 Termux 方案，
    换出的是 BASS 凭证，**不能用于 qwhdhub**。
 
-> 短信验证码登录（`login.10086.cn` H5 链路）曾实现过，但该页面在 2026-05 改版后
-> 加入了设备指纹校验，`sendRandomCodeAction.action` 稳定返回 `6`、
-> `loadSendflag.htm` 返回空，已不可用，故移除相关代码。
+> 旧的 `login.10086.cn` H5 短信登录（`sendRandomCodeAction.action` 稳定返回 `6`、
+> `loadSendflag.htm` 返回空）在 2026-05 改版后已不可用并移除；现在恢复的是 App 原生短信登录域，
+> `x-qen=2` 自产 body 即可，不需要 qen=14 / libnet.so。手机号用 RSA-1024 PKCS#1 v1.5
+> 加密（`"leadeon"+手机号+YYYYMMDDHHMMSS`，base64 172 字符），无 Cookie 时 `x-sign` 用 `null`。
 
 ### App 内切号的坑
 
