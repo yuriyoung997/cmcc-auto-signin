@@ -10,7 +10,7 @@
   11-20 07:46 实测 `code=0000` 依然有效；fj2 于 11-19 23:34 抓取，
   11-20 07:46 仍有效，已存活 8.2 小时）
   → BASS 是本项目里**寿命最长、最不需要频繁抓包**的凭证。过期后可用官方 App 原生
-  **短信验证码登录**的新鲜窗口双出刷新（见下方「换票接口」与 README 短信登录章节），或重抓 HAR导入
+  **短信验证码登录**的新鲜窗口双出刷新（见下方「换票接口」与 README 短信登录章节），或重抓 HAR 导入
 - **多个子服务共用同一套 bass 鉴权**：`bass-cultivateGameServer`（养成）、
   `bass-commonActServer`（流量银行）、`bass-preferentialAreaServer`（抽奖）
   用同一个 token 都能调通
@@ -517,7 +517,7 @@ dailyCheckInStatus=1 → doClockIn{key}（成功返回 2/3/5）
 | 换票口 | 入参票位置 | 换出的 Bearer 用于 |
 |---|---|---|
 | `auth/pageInit`（appId 0） | `body.sso.token` | `bass-commonAreaServer`（打卡） |
-| `auth/loginByHangYan`（appId 26, openId 1231） | `body.token` | `bass-preferentialAreaServer` / `commonActServer` / `equityServer` |
+| `auth/loginByHangYan`（appId 26） | `body.token` | `bass-preferentialAreaServer` / `commonActServer` / `equityServer`（2026-12-23 更正：`openId` 用 `openidAndUnionidCreate` 现取值，旧 HAR 里写死的 `1231` 不要复用） |
 
 两者格式相同（`YZsidssolg<40hex>`），换票后都要用 `data.bind=true` 才可用。
 `cmcc_cut.har_credentials()` 现在按抓包时间取「换票响应里新签发」的那张 token：

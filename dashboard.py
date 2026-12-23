@@ -669,7 +669,7 @@ SCHED_TASKS = tuple(v[0] for v in SCHED_DEF.values())
 # 推荐方案：一键配置全部时用的时刻。和 README / 文档里的说明保持一致。
 # Morning 放在 11:40：11:30~11:40 抓包发邮箱，MailWatch 自动导入，
 # 一张票覆盖 签到 → 消消乐 → 拓展 → 豆苗 → 领券 → 秒杀（脚本内部等到 11:59:50）。
-# DailyReward 按小时跑（BASS 票据按天有效，三档间隔 60 分钟是服务端硬约束）。
+# DailyReward 按小时跑（BASS 三档奖励间隔 60 分钟是服务端硬约束；Bearer 实测 ≥20 小时，过期可短信登录双出刷新）。
 SCHED_PLAN = [
     ("morning", "11:40"),
     ("daily", "06:00"),
