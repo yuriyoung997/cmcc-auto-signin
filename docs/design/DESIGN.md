@@ -2,7 +2,7 @@
 
 > 适用范围：`static/index.html`、`static/app.css`、`static/app.js`、`static/js/*.js` 及桌面壳 `app_desktop.py`。
 > 目标运行环境：Windows（Edge WebView2 / 浏览器）、macOS（WKWebView / Safari / Chrome）、Linux（WebKitGTK / Firefox / Chrome）及手机浏览器（iOS Safari / Android Chrome）。
-> **2026-12-23 v3.3 更新**：控制台已从旧版 8 页收拢为 **4 页**（`workspace` 工作台 / `activities` 活动中心 / `insights` 收益与日志 / `settings` 自动化与设置），采用 4 格收益 KPI、按号码聚合卡片 + 右侧详情抽屉、到账台账默认仅本月 + 按天/号/来源合并；下文第 2–5 节的 Token、组件、响应式与 A11y 规范继续适用，**凡涉及旧 8 页 ID/5 KPI 的历史章节以第 1.2 节 v3.3 契约为准**。可交互原型见 `docs/design/v3_redesign_prototype.html`。
+> **2026-12-23 v3.3 更新**：控制台已从旧版 8 页收拢为 **4 页**（`workspace` 工作台 / `activities` 活动中心 / `insights` 收益与日志 / `settings` 自动化与设置），采用 4 格收益 KPI、按号码聚合卡片 + 右侧详情抽屉、到账台账默认仅本月 + 按天/号/来源合并；下文第 2–5 节的 Token、组件、响应式与 A11y 规范继续适用，**凡涉及旧 8 页 ID/5 KPI 的历史章节以第 1.2 节 v3.3 契约为准**。设计稿中的交互原型文件不随仓库发布。
 >
 > 本文档为当前视觉与交互审查基线，不删减任何现有功能与数据展示项。
 

@@ -183,7 +183,7 @@ python run_all.py --dry-run
 
 ## 图形控制台
 
-v3.3 起控制台收敛为 **4 页**（可交互原型见 [docs/design/v3_redesign_prototype.html](docs/design/v3_redesign_prototype.html)）：
+v3.3 起控制台收敛为 **4 页**：
 
 | 页面 | 内容与特性 |
 |---|---|

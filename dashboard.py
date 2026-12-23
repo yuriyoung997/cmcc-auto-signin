@@ -706,8 +706,9 @@ GITHUB_REPO = "yuriyoung997/cmcc-auto-signin"
 
 
 def _ver_tuple(s: str) -> tuple:
-    """'v1.3' / '1.3.0' → (1, 3, 0)，用于比较。"""
-    return tuple(int(x) for x in re.findall(r"\d+", s or "")[:3]) or (0,)
+    """'v1.3' / '1.3.0' / '1.8.0.1' → 四段补零元组，用于比较（支持三段与四段版本）。"""
+    parts = tuple(int(x) for x in re.findall(r"\d+", s or "")[:4])
+    return parts + (0,) * (4 - len(parts))
 
 
 def _log_update(msg: str):

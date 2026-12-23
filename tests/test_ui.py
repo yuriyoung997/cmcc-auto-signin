@@ -968,6 +968,7 @@ class TestCheckUpdate(unittest.TestCase):
         self.assertGreater(dashboard._ver_tuple("v1.4"), dashboard._ver_tuple("1.3"))
         self.assertFalse(dashboard._ver_tuple("1.3") > dashboard._ver_tuple("v1.3"))
         self.assertEqual(dashboard._ver_tuple("1.10") > dashboard._ver_tuple("1.9"), True)
+        self.assertGreater(dashboard._ver_tuple("1.8.0.1"), dashboard._ver_tuple("1.8.0"))
 
     def test_check_update_swallows_network_error(self):
         with mock.patch.object(dashboard.urllib.request, "urlopen", side_effect=OSError("boom")):
